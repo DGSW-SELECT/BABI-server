@@ -218,9 +218,24 @@ public class VoiceRecordService {
             case FEEDING -> new ParsedVoiceItemResponse("feeding", feedingLabel(draft));
             case SLEEP -> new ParsedVoiceItemResponse("sleep", sleepLabel(draft));
             case DIAPER -> new ParsedVoiceItemResponse("diaper", diaperLabel(draft));
+            case TEMPERATURE -> new ParsedVoiceItemResponse(
+                    "temperature", "🌡️ 체온 " + draft.temperatureCelsius().toPlainString() + "℃"
+            );
+            case CRY -> new ParsedVoiceItemResponse("cry", cryLabel(draft));
             default -> new ParsedVoiceItemResponse("other",
                     StringUtils.hasText(draft.memo()) ? draft.memo() : "기타");
         };
+    }
+
+    private String cryLabel(CareRecordDraft draft) {
+        String reason = draft.cryType() == null ? "울음" : switch (draft.cryType()) {
+            case "HUNGER" -> "배고픔";
+            case "PAIN" -> "통증 의심";
+            case "SLEEPINESS" -> "졸림";
+            case "DISCOMFORT" -> "불편함";
+            default -> "울음";
+        };
+        return "😢 " + reason;
     }
 
     private String feedingLabel(CareRecordDraft draft) {

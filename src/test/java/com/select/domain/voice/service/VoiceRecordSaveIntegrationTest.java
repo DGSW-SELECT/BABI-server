@@ -1,0 +1,117 @@
+package com.select.domain.voice.service;
+
+import com.select.domain.baby.entity.Baby;
+import com.select.domain.baby.entity.BabyMember;
+import com.select.domain.baby.entity.BabyRole;
+import com.select.domain.baby.repository.BabyMemberRepository;
+import com.select.domain.baby.repository.BabyRepository;
+import com.select.domain.care.entity.CareRecordType;
+import com.select.domain.care.repository.CareRecordRepository;
+import com.select.domain.user.entity.User;
+import com.select.domain.user.repository.UserRepository;
+import com.select.domain.voice.dto.request.ParsedVoiceRecordRequest;
+import com.select.domain.voice.dto.response.VoiceRecordSavedResponse;
+import com.select.domain.voice.repository.VoiceInputRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+class VoiceRecordSaveIntegrationTest {
+
+    @Autowired private VoiceRecordService voiceRecordService;
+    @Autowired private VoiceInputRepository voiceInputRepository;
+    @Autowired private CareRecordRepository careRecordRepository;
+    @Autowired private BabyMemberRepository babyMemberRepository;
+    @Autowired private BabyRepository babyRepository;
+    @Autowired private UserRepository userRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
+
+    private User user;
+    private Baby baby;
+
+    @BeforeEach
+    void setUp() {
+        jdbcTemplate.update("delete from feeding_records");
+        jdbcTemplate.update("delete from sleep_records");
+        jdbcTemplate.update("delete from temperature_records");
+        jdbcTemplate.update("delete from diaper_records");
+        jdbcTemplate.update("delete from cry_records");
+        jdbcTemplate.update("delete from growth_records");
+        jdbcTemplate.update("delete from voice_inputs");
+        jdbcTemplate.update("delete from baby_members");
+        jdbcTemplate.update("delete from babies");
+        jdbcTemplate.update("delete from users");
+
+        user = userRepository.save(User.builder()
+                .email("voice-save-test@example.invalid")
+                .passwordHash("test-password-hash")
+                .nickname("테스트 보호자")
+                .build());
+        baby = babyRepository.save(Baby.builder()
+                .name("테스트 아기")
+                .birthDate(LocalDate.of(2026, 1, 1))
+                .createdByUserId(user.getId())
+                .build());
+        babyMemberRepository.save(BabyMember.builder()
+                .babyId(baby.getId())
+                .userId(user.getId())
+                .role(BabyRole.OWNER)
+                .build());
+    }
+
+    @Test
+    void confirmedTranscriptCreatesVoiceInputAndRecordsForEachDetectedCategory() {
+        VoiceRecordSavedResponse response = voiceRecordService.saveParsed(
+                user.getId(),
+                baby.getId(),
+                new ParsedVoiceRecordRequest(
+                        "오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요",
+                        List.of(),
+                        LocalDateTime.now()
+                )
+        );
+
+        assertThat(response.ok()).isTrue();
+        assertThat(response.voiceInputId()).isNotNull();
+        assertThat(voiceInputRepository.findById(response.voiceInputId()))
+                .isPresent()
+                .get()
+                .extracting(input -> input.getTranscript())
+                .isEqualTo("오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요");
+        assertThat(response.careRecords())
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(
+                        CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY
+                );
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.FEEDING)
+                .singleElement()
+                .satisfies(record -> assertThat(record.amountMl()).isEqualTo(120));
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.TEMPERATURE)
+                .singleElement()
+                .satisfies(record -> assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5"));
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.CRY)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.cryType()).isEqualTo("OTHER");
+                    assertThat(record.voiceInputId()).isNull();
+                });
+        assertThat(careRecordRepository.findDay(
+                baby.getId(), LocalDate.now(), null, null, 10, 0
+        )).extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(
+                        CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY
+                );
+    }
+}
