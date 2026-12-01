@@ -4,8 +4,8 @@ import com.select.domain.baby.exception.BabyNotFoundException;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.baby.service.AccountContextService;
 import com.select.domain.care.analyzer.CareRecordAnalyzer;
+import com.select.domain.care.analyzer.RuleBasedCareRecordAnalyzer;
 import com.select.domain.care.entity.CareRecordType;
-import com.select.domain.care.entity.FeedingType;
 import com.select.domain.care.service.CareRecordWriter;
 import com.select.domain.voice.client.SttClient;
 import com.select.domain.voice.client.dto.response.SttResponse;
@@ -206,25 +206,24 @@ class VoiceRecordServiceTest {
         MultipartFile audio = new MockMultipartFile(
                 "audio", "voice.webm", "audio/webm", "audio".getBytes(StandardCharsets.UTF_8)
         );
-        when(sttClient.transcribe(audio)).thenReturn(new SttResponse("분유 120ml 먹였어요"));
-        when(careRecordAnalyzer.analyze(any(), any())).thenReturn(List.of(
-                new com.select.domain.care.analyzer.CareRecordDraft(
-                        CareRecordType.FEEDING,
-                        LocalDateTime.of(2026, 11, 16, 10, 0),
-                        120,
-                        null,
-                        FeedingType.FORMULA,
-                        null,
-                        "분유 120ml 먹였어요"
-                )
+        String transcript = "오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요";
+        when(sttClient.transcribe(audio)).thenReturn(new SttResponse(transcript));
+        RuleBasedCareRecordAnalyzer actualAnalyzer = new RuleBasedCareRecordAnalyzer();
+        when(careRecordAnalyzer.analyze(any(), any())).thenAnswer(invocation -> actualAnalyzer.analyze(
+                invocation.getArgument(0), invocation.getArgument(1)
         ));
 
         ParsedVoiceRecordResponse response = voiceRecordService.parse(USER_ID, BABY_ID, audio);
 
-        assertThat(response.transcript()).isEqualTo("분유 120ml 먹였어요");
-        assertThat(response.items()).hasSize(1);
+        assertThat(response.transcript()).isEqualTo(transcript);
+        assertThat(response.items()).hasSize(4);
         assertThat(response.items().getFirst().type()).isEqualTo("feeding");
         assertThat(response.items().getFirst().label()).contains("120ml");
+        assertThat(response.items()).extracting(item -> item.type())
+                .containsExactly("feeding", "sleep", "temperature", "cry");
+        assertThat(response.items().get(1).label()).contains("2시간");
+        assertThat(response.items().get(2).label()).contains("36.5");
+        assertThat(response.items().get(3).label()).contains("배고픔");
         assertThat(response.parsedAt()).isNotNull();
         verify(accountContextService).resolveForWrite(USER_ID, BABY_ID);
         verify(sttRequestRateLimiter).consume(USER_ID);
@@ -232,7 +231,7 @@ class VoiceRecordServiceTest {
     }
 
     @Test
-    void parseUsesFallbackLabelForOtherDraftWithoutMemo() {
+    void parseUsesCryLabelWhenCryReasonIsUnknown() {
         MultipartFile audio = new MockMultipartFile(
                 "audio", "voice.webm", "audio/webm", "audio".getBytes(StandardCharsets.UTF_8)
         );
@@ -253,7 +252,7 @@ class VoiceRecordServiceTest {
 
         assertThat(response.items()).singleElement()
                 .extracting(item -> item.label())
-                .isEqualTo("기타");
+                .isEqualTo("😢 울음");
     }
 
     @Test
