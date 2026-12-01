@@ -76,7 +76,7 @@ class VoiceRecordSaveIntegrationTest {
                 user.getId(),
                 baby.getId(),
                 new ParsedVoiceRecordRequest(
-                        "오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요",
+                        "오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요",
                         List.of(),
                         parsedAt
                 )
@@ -88,11 +88,12 @@ class VoiceRecordSaveIntegrationTest {
                 .isPresent()
                 .get()
                 .extracting(input -> input.getTranscript())
-                .isEqualTo("오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요");
+                .isEqualTo("오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요");
         assertThat(response.careRecords())
                 .extracting(record -> record.recordType())
                 .containsExactlyInAnyOrder(
-                        CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY
+                        CareRecordType.FEEDING, CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE, CareRecordType.CRY
                 );
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.FEEDING)
@@ -103,17 +104,23 @@ class VoiceRecordSaveIntegrationTest {
                 .singleElement()
                 .satisfies(record -> assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5"));
         assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.SLEEP)
+                .singleElement()
+                .satisfies(record -> assertThat(record.sleepEndAt())
+                        .isEqualTo(LocalDateTime.of(parsedAt.toLocalDate(), java.time.LocalTime.of(16, 0))));
+        assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.CRY)
                 .singleElement()
                 .satisfies(record -> {
-                    assertThat(record.cryType()).isEqualTo("OTHER");
+                    assertThat(record.cryType()).isEqualTo("HUNGER");
                     assertThat(record.voiceInputId()).isNull();
                 });
         assertThat(careRecordRepository.findDay(
                 baby.getId(), parsedAt.toLocalDate(), null, null, 10, 0
         )).extracting(record -> record.recordType())
                 .containsExactlyInAnyOrder(
-                        CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY
+                        CareRecordType.FEEDING, CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE, CareRecordType.CRY
                 );
     }
 }

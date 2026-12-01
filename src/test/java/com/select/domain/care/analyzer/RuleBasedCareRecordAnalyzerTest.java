@@ -143,16 +143,21 @@ class RuleBasedCareRecordAnalyzerTest {
     }
 
     @Test
-    void classifiesTemperatureAndCryAlongsideFeeding() {
+    void classifiesFeedingSleepTemperatureAndCryFromOneTranscript() {
         List<CareRecordDraft> records = analyzer.analyze(
-                "오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요",
+                "오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요",
                 referenceTime
         );
 
         assertThat(records).extracting(CareRecordDraft::recordType)
-                .containsExactly(CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY);
-        assertThat(records.get(1).temperatureCelsius()).isEqualByComparingTo(new BigDecimal("36.5"));
-        assertThat(records.get(2).cryType()).isEqualTo("OTHER");
+                .containsExactly(
+                        CareRecordType.FEEDING, CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE, CareRecordType.CRY
+                );
+        assertThat(records.get(0).amountMl()).isEqualTo(120);
+        assertThat(records.get(1).durationMinutes()).isEqualTo(120);
+        assertThat(records.get(2).temperatureCelsius()).isEqualByComparingTo(new BigDecimal("36.5"));
+        assertThat(records.get(3).cryType()).isEqualTo("HUNGER");
     }
 
     @Test
