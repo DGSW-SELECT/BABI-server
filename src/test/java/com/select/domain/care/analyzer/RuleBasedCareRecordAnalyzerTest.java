@@ -172,6 +172,31 @@ class RuleBasedCareRecordAnalyzerTest {
     }
 
     @Test
+    void requiresTemperatureContextAndIgnoresOtherDegrees() {
+        assertThat(analyzer.analyze("40도", referenceTime)).isEmpty();
+        assertThat(analyzer.analyze("열심히 40도 걸었어요", referenceTime)).isEmpty();
+        assertThat(analyzer.analyze("분유 물 40도로 타서 120ml 먹였어요", referenceTime))
+                .extracting(CareRecordDraft::recordType)
+                .containsExactly(CareRecordType.FEEDING);
+        assertThat(analyzer.analyze("실내 온도 30도예요", referenceTime)).isEmpty();
+    }
+
+    @Test
+    void rejectsTemperatureBelowSupportedRange() {
+        assertThat(analyzer.analyze("체온 29.9도예요", referenceTime)).isEmpty();
+    }
+
+    @Test
+    void acceptsTemperatureAtUpperBoundaryAndRejectsAboveIt() {
+        List<CareRecordDraft> atBoundary = analyzer.analyze("체온 45.0도예요", referenceTime);
+
+        assertThat(atBoundary).singleElement()
+                .satisfies(record -> assertThat(record.temperatureCelsius())
+                        .isEqualByComparingTo("45.0"));
+        assertThat(analyzer.analyze("체온 45.1도예요", referenceTime)).isEmpty();
+    }
+
+    @Test
     void classifiesCryReasonWhenExplicitlyMentioned() {
         List<CareRecordDraft> records = analyzer.analyze("배고파서 울었어요", referenceTime);
 
@@ -180,6 +205,15 @@ class RuleBasedCareRecordAnalyzerTest {
                     assertThat(record.recordType()).isEqualTo(CareRecordType.CRY);
                     assertThat(record.cryType()).isEqualTo("HUNGER");
                 });
+    }
+
+    @Test
+    void ignoresNegatedCryMentions() {
+        assertThat(analyzer.analyze("아기가 안 울었어요", referenceTime)).isEmpty();
+        assertThat(analyzer.analyze("아기가 울지 않았어요", referenceTime)).isEmpty();
+        assertThat(analyzer.analyze("울음 없이 잘 잤어요", referenceTime))
+                .extracting(CareRecordDraft::recordType)
+                .containsExactly(CareRecordType.SLEEP);
     }
 
     @Test

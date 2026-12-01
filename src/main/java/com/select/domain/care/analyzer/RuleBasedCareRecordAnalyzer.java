@@ -48,6 +48,14 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
             "(?<![\\d.])(3[0-9]|4[0-5])(?:[.,](\\d))?\\s*(?:도씨|도|℃|°C|도C)",
             Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern TEMPERATURE_CONTEXT_PATTERN = Pattern.compile(
+            "체온|체열|열(?=\\s|이|은|도|인데)"
+    );
+    private static final Pattern NEGATED_CRY_PATTERN = Pattern.compile(
+            "안\\s*(?:울(?:음|었|고|더|린|지)?|칭얼(?:거렸|댔)?|보채(?:지|었|고)?)"
+                    + "[가-힣]*|울지\\s*(?:않|못)[가-힣]*|울음\\s*없이"
+    );
+    private static final Pattern CRY_PATTERN = Pattern.compile("울음|울었|울고|울더|울린|칭얼|보챘|보채");
 
     private static final Map<String, Integer> KOREAN_HOURS = Map.ofEntries(
             Map.entry("한", 1),
@@ -228,17 +236,25 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
 
     private BigDecimal parseTemperature(String text) {
         Matcher matcher = TEMPERATURE_PATTERN.matcher(text);
-        if (!matcher.find()) {
-            return null;
+        while (matcher.find()) {
+            int contextStart = Math.max(0, matcher.start() - 30);
+            if (!TEMPERATURE_CONTEXT_PATTERN.matcher(text.substring(contextStart, matcher.start())).find()) {
+                continue;
+            }
+            String value = matcher.group(1)
+                    + (matcher.group(2) == null ? ".0" : "." + matcher.group(2));
+            BigDecimal temperature = new BigDecimal(value);
+            if (temperature.compareTo(new BigDecimal("30.0")) >= 0
+                    && temperature.compareTo(new BigDecimal("45.0")) <= 0) {
+                return temperature;
+            }
         }
-        String value = matcher.group(1)
-                + (matcher.group(2) == null ? ".0" : "." + matcher.group(2));
-        BigDecimal temperature = new BigDecimal(value);
-        return temperature.compareTo(new BigDecimal("45.0")) <= 0 ? temperature : null;
+        return null;
     }
 
     private boolean isCry(String text) {
-        return containsAny(text, "울음", "울었", "울고", "울더", "울린", "칭얼", "보챘", "보채");
+        String positiveCryText = NEGATED_CRY_PATTERN.matcher(text).replaceAll("");
+        return CRY_PATTERN.matcher(positiveCryText).find();
     }
 
     private String parseCryType(String text) {
