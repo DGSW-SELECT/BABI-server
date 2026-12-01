@@ -49,7 +49,7 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern TEMPERATURE_CONTEXT_PATTERN = Pattern.compile(
-            "체온|체열|열(?=\\s|이|은|도|인데)"
+            "(?:체온|체열|열(?=\\s|이|은|도|인데))[^0-9.]{0,12}$"
     );
     private static final Pattern NEGATED_CRY_PATTERN = Pattern.compile(
             "안\\s*(?:울(?:음|었|고|더|린|지)?|칭얼(?:거렸|댔)?|보채(?:지|었|고)?)"

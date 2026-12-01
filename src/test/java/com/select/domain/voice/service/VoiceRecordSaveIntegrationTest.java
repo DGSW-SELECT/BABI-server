@@ -49,6 +49,7 @@ class VoiceRecordSaveIntegrationTest {
         jdbcTemplate.update("delete from voice_inputs");
         jdbcTemplate.update("delete from baby_members");
         jdbcTemplate.update("delete from babies");
+        jdbcTemplate.update("delete from user_profile_photos");
         jdbcTemplate.update("delete from users");
 
         user = userRepository.save(User.builder()
@@ -70,13 +71,14 @@ class VoiceRecordSaveIntegrationTest {
 
     @Test
     void confirmedTranscriptCreatesVoiceInputAndRecordsForEachDetectedCategory() {
+        LocalDateTime parsedAt = LocalDateTime.now();
         VoiceRecordSavedResponse response = voiceRecordService.saveParsed(
                 user.getId(),
                 baby.getId(),
                 new ParsedVoiceRecordRequest(
                         "오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요",
                         List.of(),
-                        LocalDateTime.now()
+                        parsedAt
                 )
         );
 
@@ -108,7 +110,7 @@ class VoiceRecordSaveIntegrationTest {
                     assertThat(record.voiceInputId()).isNull();
                 });
         assertThat(careRecordRepository.findDay(
-                baby.getId(), LocalDate.now(), null, null, 10, 0
+                baby.getId(), parsedAt.toLocalDate(), null, null, 10, 0
         )).extracting(record -> record.recordType())
                 .containsExactlyInAnyOrder(
                         CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY

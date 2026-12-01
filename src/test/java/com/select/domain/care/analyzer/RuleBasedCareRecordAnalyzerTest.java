@@ -178,6 +178,13 @@ class RuleBasedCareRecordAnalyzerTest {
         assertThat(analyzer.analyze("분유 물 40도로 타서 120ml 먹였어요", referenceTime))
                 .extracting(CareRecordDraft::recordType)
                 .containsExactly(CareRecordType.FEEDING);
+        List<CareRecordDraft> temperatureAfterWater = analyzer.analyze(
+                "분유 물 40도로 타서 먹이고 체온을 재니 36.5도예요", referenceTime
+        );
+        assertThat(temperatureAfterWater)
+                .extracting(CareRecordDraft::recordType)
+                .containsExactly(CareRecordType.FEEDING, CareRecordType.TEMPERATURE);
+        assertThat(temperatureAfterWater.getLast().temperatureCelsius()).isEqualByComparingTo("36.5");
         assertThat(analyzer.analyze("실내 온도 30도예요", referenceTime)).isEmpty();
     }
 
