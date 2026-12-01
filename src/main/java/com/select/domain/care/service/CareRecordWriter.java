@@ -4,6 +4,7 @@ import com.select.domain.care.analyzer.CareRecordAnalyzer;
 import com.select.domain.care.analyzer.CareRecordDraft;
 import com.select.domain.care.dto.request.CreateCareRecordRequest;
 import com.select.domain.care.dto.response.CareRecordResponse;
+import com.select.domain.care.entity.CareRecordType;
 import com.select.domain.care.repository.CareRecordRepository;
 import org.springframework.stereotype.Component;
 
@@ -66,13 +67,13 @@ public class CareRecordWriter {
         return new CreateCareRecordRequest(
                 draft.recordType(),
                 draft.occurredAt(),
-                voiceInputId,
+                draft.recordType() == CareRecordType.CRY ? null : voiceInputId,
                 draft.feedingType(),
                 draft.amountMl(),
                 sleepEndAt,
-                null,
+                draft.temperatureCelsius(),
                 draft.diaperType(),
-                null,
+                draft.cryType(),
                 null,
                 truncateNote(draft.memo())
         );

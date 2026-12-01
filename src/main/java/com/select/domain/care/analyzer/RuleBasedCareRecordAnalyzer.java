@@ -44,6 +44,18 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
     private static final Pattern BABY_FOOD_WORD_PATTERN = Pattern.compile(
             "(?<![가-힣])(?:죽|밥)(?:을|를|이|가|은|는|도)?(?![가-힣])"
     );
+    private static final Pattern TEMPERATURE_PATTERN = Pattern.compile(
+            "(?<![\\d.])(3[0-9]|4[0-5])(?:[.,](\\d))?\\s*(?:도씨|도|℃|°C|도C)",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern TEMPERATURE_CONTEXT_PATTERN = Pattern.compile(
+            "(?:체온|체열|열(?=\\s|이|은|도|인데))[^0-9.]{0,12}$"
+    );
+    private static final Pattern NEGATED_CRY_PATTERN = Pattern.compile(
+            "안\\s*(?:울(?:음|었|고|더|린|지)?|칭얼(?:거렸|댔)?|보채(?:지|었|고)?)"
+                    + "[가-힣]*|울지\\s*(?:않|못)[가-힣]*|울음\\s*없이"
+    );
+    private static final Pattern CRY_PATTERN = Pattern.compile("울음|울었|울고|울더|울린|칭얼|보챘|보채");
 
     private static final Map<String, Integer> KOREAN_HOURS = Map.ofEntries(
             Map.entry("한", 1),
@@ -105,6 +117,35 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
                     null,
                     parseDiaperType(text),
                     text
+            ));
+        }
+
+        BigDecimal temperature = parseTemperature(text);
+        if (temperature != null) {
+            drafts.add(new CareRecordDraft(
+                    CareRecordType.TEMPERATURE,
+                    occurredAt,
+                    null,
+                    null,
+                    null,
+                    null,
+                    text,
+                    temperature,
+                    null
+            ));
+        }
+
+        if (isCry(text)) {
+            drafts.add(new CareRecordDraft(
+                    CareRecordType.CRY,
+                    occurredAt,
+                    null,
+                    null,
+                    null,
+                    null,
+                    text,
+                    null,
+                    parseCryType(text)
             ));
         }
 
@@ -191,6 +232,45 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
         } catch (ArithmeticException | NumberFormatException exception) {
             return null;
         }
+    }
+
+    private BigDecimal parseTemperature(String text) {
+        Matcher matcher = TEMPERATURE_PATTERN.matcher(text);
+        while (matcher.find()) {
+            int contextStart = Math.max(0, matcher.start() - 30);
+            if (!TEMPERATURE_CONTEXT_PATTERN.matcher(text.substring(contextStart, matcher.start())).find()) {
+                continue;
+            }
+            String value = matcher.group(1)
+                    + (matcher.group(2) == null ? ".0" : "." + matcher.group(2));
+            BigDecimal temperature = new BigDecimal(value);
+            if (temperature.compareTo(new BigDecimal("30.0")) >= 0
+                    && temperature.compareTo(new BigDecimal("45.0")) <= 0) {
+                return temperature;
+            }
+        }
+        return null;
+    }
+
+    private boolean isCry(String text) {
+        String positiveCryText = NEGATED_CRY_PATTERN.matcher(text).replaceAll("");
+        return CRY_PATTERN.matcher(positiveCryText).find();
+    }
+
+    private String parseCryType(String text) {
+        if (containsAny(text, "배고파", "배고픈", "배고픔", "먹고 싶")) {
+            return "HUNGER";
+        }
+        if (containsAny(text, "아파", "통증", "열이 나", "열나")) {
+            return "PAIN";
+        }
+        if (containsAny(text, "졸려", "졸린", "잠투정")) {
+            return "SLEEPINESS";
+        }
+        if (containsAny(text, "기저귀", "불편", "답답")) {
+            return "DISCOMFORT";
+        }
+        return "OTHER";
     }
 
     private Integer parseDurationMinutes(String text) {

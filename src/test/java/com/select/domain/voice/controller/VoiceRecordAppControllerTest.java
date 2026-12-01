@@ -67,8 +67,12 @@ class VoiceRecordAppControllerTest {
                 "audio", "voice.webm", "audio/webm", "audio".getBytes(StandardCharsets.UTF_8)
         );
         ParsedVoiceRecordResponse response = new ParsedVoiceRecordResponse(
-                "분유 120ml 먹였어",
-                List.of(new ParsedVoiceItemResponse("feeding", "🍼 분유 120ml")),
+                "분유 120ml 먹이고 체온 36.5도, 아기가 울었어",
+                List.of(
+                        new ParsedVoiceItemResponse("feeding", "🍼 분유 120ml"),
+                        new ParsedVoiceItemResponse("temperature", "🌡️ 체온 36.5℃"),
+                        new ParsedVoiceItemResponse("cry", "😢 울음")
+                ),
                 LocalDateTime.of(2026, 11, 16, 10, 0)
         );
         when(voiceRecordService.parse(eq(USER_ID), eq(1L), any(MultipartFile.class)))
@@ -78,9 +82,13 @@ class VoiceRecordAppControllerTest {
                         .file(audio)
                         .param("babyId", "1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.transcript").value("분유 120ml 먹였어"))
+                .andExpect(jsonPath("$.transcript").value("분유 120ml 먹이고 체온 36.5도, 아기가 울었어"))
                 .andExpect(jsonPath("$.items[0].type").value("feeding"))
                 .andExpect(jsonPath("$.items[0].label").value("🍼 분유 120ml"))
+                .andExpect(jsonPath("$.items[1].type").value("temperature"))
+                .andExpect(jsonPath("$.items[1].label").value("🌡️ 체온 36.5℃"))
+                .andExpect(jsonPath("$.items[2].type").value("cry"))
+                .andExpect(jsonPath("$.items[2].label").value("😢 울음"))
                 .andExpect(jsonPath("$.data").doesNotExist());
 
         verify(voiceRecordService).parse(eq(USER_ID), eq(1L), any(MultipartFile.class));
