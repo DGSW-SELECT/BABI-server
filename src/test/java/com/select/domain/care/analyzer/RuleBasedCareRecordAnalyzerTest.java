@@ -161,6 +161,29 @@ class RuleBasedCareRecordAnalyzerTest {
     }
 
     @Test
+    void storesOnlyMatchingSentenceInEachCategoryMemo() {
+        String transcript = "오전 8시에 분유 120ml 먹였어요. 2시간 낮잠을 잤어요. "
+                + "오후 2시에 아기 체온을 쟀는데 36.5도였어요. "
+                + "배고파서 3번 울었고 16분 동안 달랬어요.";
+
+        List<CareRecordDraft> records = analyzer.analyze(transcript, referenceTime);
+
+        assertThat(records).extracting(CareRecordDraft::recordType)
+                .containsExactly(
+                        CareRecordType.FEEDING,
+                        CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE,
+                        CareRecordType.CRY
+                );
+        assertThat(records).extracting(CareRecordDraft::memo).containsExactly(
+                "오전 8시에 분유 120ml 먹였어요",
+                "2시간 낮잠을 잤어요",
+                "오후 2시에 아기 체온을 쟀는데 36.5도였어요",
+                "배고파서 3번 울었고 16분 동안 달랬어요"
+        );
+    }
+
+    @Test
     void classifiesTemperatureWrittenWithCelsiusSymbol() {
         List<CareRecordDraft> records = analyzer.analyze("체온은 37.2℃예요", referenceTime);
 

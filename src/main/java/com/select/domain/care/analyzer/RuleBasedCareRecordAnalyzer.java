@@ -56,6 +56,31 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
                     + "[가-힣]*|울지\\s*(?:않|못)[가-힣]*|울음\\s*없이"
     );
     private static final Pattern CRY_PATTERN = Pattern.compile("울음|울었|울고|울더|울린|칭얼|보챘|보채");
+    private static final Pattern FEEDING_MEMO_CUE_PATTERN = Pattern.compile(
+            "분유|모유|수유|이유식|젖병|직수|퓨레|(?<![가-힣])(?:죽|밥)(?:을|를|이|가|은|는|도)?(?![가-힣])"
+    );
+    private static final Pattern SLEEP_MEMO_CUE_PATTERN = Pattern.compile(
+            "낮잠|밤잠|수면|잠들|잠을|잠이|잤|재웠"
+    );
+    private static final Pattern SLEEP_DURATION_PREFIX_PATTERN = Pattern.compile(
+            "(?:\\d+\\s*시간(?:\\s*\\d+\\s*분)?|\\d+\\s*분)\\s*$"
+    );
+    private static final Pattern TEMPERATURE_MEMO_CUE_PATTERN = Pattern.compile(
+            "체온|체열|(?<![가-힣])열(?=\\s|이|은|도|인데)"
+    );
+    private static final Pattern DIAPER_MEMO_CUE_PATTERN = Pattern.compile(
+            "기저귀|응가|대변|오줌|소변|쉬야|똥"
+    );
+    private static final Pattern CRY_REASON_MEMO_CUE_PATTERN = Pattern.compile(
+            "배고파(?:서|서요)?|배고픈|배고픔|먹고 싶(?:어서|어)|아파서|아파|통증(?:이)?|"
+                    + "졸려서|졸려|졸린|잠투정(?:으로)?|기저귀(?:가)? 불편(?:해서|해)|불편해서|답답해서"
+    );
+    private static final Pattern CRY_COUNT_PREFIX_PATTERN = Pattern.compile("\\d+\\s*번\\s*$");
+    private static final Pattern TIME_MEMO_PREFIX_PATTERN = Pattern.compile(
+            "(?:오전|오후|아침|점심|저녁|밤|새벽)?\\s*"
+                    + "(?:열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|\\d{1,2})"
+                    + "\\s*시(?:\\s*\\d{1,2}\\s*분)?(?:에|부터|경)?\\s*(?:아기(?:의)?\\s*)?"
+    );
 
     private static final Map<String, Integer> KOREAN_HOURS = Map.ofEntries(
             Map.entry("한", 1),
@@ -149,7 +174,123 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
             ));
         }
 
-        return List.copyOf(drafts);
+        return drafts.stream()
+                .map(draft -> withCategoryMemo(draft, text, drafts))
+                .toList();
+    }
+
+    private CareRecordDraft withCategoryMemo(
+            CareRecordDraft draft,
+            String transcript,
+            List<CareRecordDraft> drafts
+    ) {
+        int start = categoryMemoStart(transcript, draft.recordType());
+        if (start < 0) {
+            return draft;
+        }
+        int end = drafts.stream()
+                .filter(other -> other.recordType() != draft.recordType())
+                .mapToInt(other -> categoryMemoStart(transcript, other.recordType()))
+                .filter(otherStart -> otherStart > start)
+                .min()
+                .orElse(transcript.length());
+        String memo = transcript.substring(start, end)
+                .replaceAll("^[\\s,，、;；.!?。！？]+|[\\s,，、;；.!?。！？]+$", "")
+                .trim();
+        return new CareRecordDraft(
+                draft.recordType(), draft.occurredAt(), draft.amountMl(), draft.durationMinutes(),
+                draft.feedingType(), draft.diaperType(), memo,
+                draft.temperatureCelsius(), draft.cryType()
+        );
+    }
+
+    private int categoryMemoStart(String transcript, CareRecordType recordType) {
+        int cueStart = switch (recordType) {
+            case FEEDING -> firstCueStart(FEEDING_MEMO_CUE_PATTERN, transcript, amountMlCueStart(transcript));
+            case SLEEP -> sleepMemoStart(transcript);
+            case TEMPERATURE -> firstCueStart(TEMPERATURE_MEMO_CUE_PATTERN, transcript,
+                    firstMatchStart(TEMPERATURE_PATTERN, transcript));
+            case DIAPER -> firstCueStart(DIAPER_MEMO_CUE_PATTERN, transcript, -1);
+            case CRY -> cryMemoStart(transcript);
+        };
+        return cueStart < 0 ? -1 : includeNearbyTimePrefix(transcript, cueStart);
+    }
+
+    private int includeNearbyTimePrefix(String transcript, int cueStart) {
+        int contextStart = Math.max(0, cueStart - 32);
+        Matcher matcher = TIME_MEMO_PREFIX_PATTERN.matcher(transcript.substring(contextStart, cueStart));
+        int timeStart = -1;
+        while (matcher.find()) {
+            timeStart = contextStart + matcher.start();
+        }
+        if (timeStart >= 0) {
+            String prefix = transcript.substring(timeStart, cueStart);
+            if (prefix.matches("[^.!?。！？]*") && !containsCategoryCue(prefix)) {
+                return timeStart;
+            }
+        }
+        return cueStart;
+    }
+
+    private boolean containsCategoryCue(String text) {
+        return FEEDING_MEMO_CUE_PATTERN.matcher(text).find()
+                || SLEEP_MEMO_CUE_PATTERN.matcher(text).find()
+                || TEMPERATURE_MEMO_CUE_PATTERN.matcher(text).find()
+                || DIAPER_MEMO_CUE_PATTERN.matcher(text).find()
+                || CRY_PATTERN.matcher(text).find();
+    }
+
+    private int cryMemoStart(String transcript) {
+        Matcher cryMatcher = CRY_PATTERN.matcher(NEGATED_CRY_PATTERN.matcher(transcript).replaceAll(""));
+        if (!cryMatcher.find()) {
+            return -1;
+        }
+        int cryStart = cryMatcher.start();
+        int contextStart = Math.max(0, cryStart - 24);
+        Matcher reasonMatcher = CRY_REASON_MEMO_CUE_PATTERN.matcher(transcript.substring(contextStart, cryStart));
+        int reasonStart = -1;
+        while (reasonMatcher.find()) {
+            reasonStart = contextStart + reasonMatcher.start();
+        }
+        int countContextStart = Math.max(0, cryStart - 12);
+        Matcher countMatcher = CRY_COUNT_PREFIX_PATTERN.matcher(transcript.substring(countContextStart, cryStart));
+        int countStart = countMatcher.find() ? countContextStart + countMatcher.start() : -1;
+        if (reasonStart >= 0 && countStart >= 0) {
+            return Math.min(reasonStart, countStart);
+        }
+        return reasonStart >= 0 ? reasonStart : countStart >= 0 ? countStart : cryStart;
+    }
+
+    private int sleepMemoStart(String transcript) {
+        Matcher sleepMatcher = SLEEP_MEMO_CUE_PATTERN.matcher(transcript);
+        if (!sleepMatcher.find()) {
+            return -1;
+        }
+        int sleepStart = sleepMatcher.start();
+        int contextStart = Math.max(0, sleepStart - 24);
+        Matcher durationMatcher = SLEEP_DURATION_PREFIX_PATTERN.matcher(
+                transcript.substring(contextStart, sleepStart)
+        );
+        return durationMatcher.find() ? contextStart + durationMatcher.start() : sleepStart;
+    }
+
+    private int amountMlCueStart(String transcript) {
+        Matcher amountMatcher = AMOUNT_PATTERN.matcher(transcript);
+        if (!amountMatcher.find()) {
+            return -1;
+        }
+        int contextEnd = Math.min(transcript.length(), amountMatcher.end() + 12);
+        return transcript.substring(amountMatcher.end(), contextEnd).contains("먹") ? amountMatcher.start() : -1;
+    }
+
+    private int firstCueStart(Pattern pattern, String text, int fallback) {
+        int start = firstMatchStart(pattern, text);
+        return start >= 0 ? start : fallback;
+    }
+
+    private int firstMatchStart(Pattern pattern, String text) {
+        Matcher matcher = pattern.matcher(text);
+        return matcher.find() ? matcher.start() : -1;
     }
 
     private LocalDateTime parseOccurredAt(String text, LocalDateTime referenceTime) {

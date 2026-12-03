@@ -98,22 +98,32 @@ class VoiceRecordSaveIntegrationTest {
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.FEEDING)
                 .singleElement()
-                .satisfies(record -> assertThat(record.amountMl()).isEqualTo(120));
+                .satisfies(record -> {
+                    assertThat(record.amountMl()).isEqualTo(120);
+                    assertThat(record.note()).isEqualTo("오후 2시에 분유 120ml 먹이고");
+                });
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.TEMPERATURE)
                 .singleElement()
-                .satisfies(record -> assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5"));
+                .satisfies(record -> {
+                    assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5");
+                    assertThat(record.note()).isEqualTo("체온 36.5도");
+                });
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.SLEEP)
                 .singleElement()
-                .satisfies(record -> assertThat(record.sleepEndAt())
-                        .isEqualTo(LocalDateTime.of(parsedAt.toLocalDate(), java.time.LocalTime.of(16, 0))));
+                .satisfies(record -> {
+                    assertThat(record.sleepEndAt())
+                            .isEqualTo(LocalDateTime.of(parsedAt.toLocalDate(), java.time.LocalTime.of(16, 0)));
+                    assertThat(record.note()).isEqualTo("2시간 낮잠 잤고");
+                });
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.CRY)
                 .singleElement()
                 .satisfies(record -> {
                     assertThat(record.cryType()).isEqualTo("HUNGER");
                     assertThat(record.voiceInputId()).isNull();
+                    assertThat(record.note()).isEqualTo("배고파서 아기가 3번 울었어요");
                 });
         assertThat(careRecordRepository.findDay(
                 baby.getId(), parsedAt.toLocalDate(), null, null, 10, 0
