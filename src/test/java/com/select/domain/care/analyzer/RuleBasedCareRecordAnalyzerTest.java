@@ -144,8 +144,9 @@ class RuleBasedCareRecordAnalyzerTest {
 
     @Test
     void classifiesFeedingSleepTemperatureAndCryFromOneTranscript() {
+        String transcript = "오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요";
         List<CareRecordDraft> records = analyzer.analyze(
-                "오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요",
+                transcript,
                 referenceTime
         );
 
@@ -158,6 +159,71 @@ class RuleBasedCareRecordAnalyzerTest {
         assertThat(records.get(1).durationMinutes()).isEqualTo(120);
         assertThat(records.get(2).temperatureCelsius()).isEqualByComparingTo(new BigDecimal("36.5"));
         assertThat(records.get(3).cryType()).isEqualTo("HUNGER");
+        assertThat(records).extracting(CareRecordDraft::memo).containsExactly(
+                "오후 2시에 분유 120ml 먹이고",
+                "2시간 낮잠 잤고",
+                "체온 36.5도",
+                "배고파서 아기가 3번 울었어요"
+        );
+    }
+
+    @Test
+    void storesOnlyMatchingSentenceInEachCategoryMemo() {
+        String transcript = "오전 8시에 분유 120ml 먹였어요. 2시간 낮잠을 잤어요. "
+                + "오후 2시에 아기 체온을 쟀는데 36.5도였어요. "
+                + "배고파서 3번 울었고 16분 동안 달랬어요.";
+
+        List<CareRecordDraft> records = analyzer.analyze(transcript, referenceTime);
+
+        assertThat(records).extracting(CareRecordDraft::recordType)
+                .containsExactly(
+                        CareRecordType.FEEDING,
+                        CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE,
+                        CareRecordType.CRY
+                );
+        assertThat(records).extracting(CareRecordDraft::memo).containsExactly(
+                "오전 8시에 분유 120ml 먹였어요",
+                "2시간 낮잠을 잤어요",
+                "오후 2시에 아기 체온을 쟀는데 36.5도였어요",
+                "배고파서 3번 울었고 16분 동안 달랬어요"
+        );
+    }
+
+    @Test
+    void startsCryMemoAtPositiveCryAfterEarlierNegatedCry() {
+        List<CareRecordDraft> records = analyzer.analyze(
+                "안 울었고 분유 먹였는데 나중에 칭얼거렸어요",
+                referenceTime
+        );
+
+        assertThat(records).filteredOn(record -> record.recordType() == CareRecordType.CRY)
+                .singleElement()
+                .extracting(CareRecordDraft::memo)
+                .isEqualTo("칭얼거렸어요");
+    }
+
+    @Test
+    void doesNotTreatHourDurationAsClockTimeWhenStartingCryMemo() {
+        List<CareRecordDraft> records = analyzer.analyze("2시간 지나고 울었어요", referenceTime);
+
+        assertThat(records).singleElement()
+                .satisfies(record -> {
+                    assertThat(record.recordType()).isEqualTo(CareRecordType.CRY);
+                    assertThat(record.memo()).isEqualTo("울었어요");
+                });
+    }
+
+    @Test
+    void preservesFullDraftMemoWhenCategoryCueCannotBeLocated() {
+        String transcript = "기록에 남길 내용입니다.";
+        CareRecordDraft draft = new CareRecordDraft(
+                CareRecordType.DIAPER, referenceTime, null, null, null, null, transcript
+        );
+
+        CareRecordDraft result = analyzer.withCategoryMemo(draft, transcript, List.of(draft));
+
+        assertThat(result.memo()).isEqualTo(transcript);
     }
 
     @Test
