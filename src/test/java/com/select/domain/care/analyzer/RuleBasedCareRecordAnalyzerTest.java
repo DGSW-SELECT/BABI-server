@@ -6,6 +6,7 @@ import com.select.domain.care.entity.CareRecordType;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -139,6 +140,69 @@ class RuleBasedCareRecordAnalyzerTest {
         assertThat(records).extracting(CareRecordDraft::recordType)
                 .containsExactly(CareRecordType.FEEDING, CareRecordType.DIAPER);
         assertThat(records.get(0).amountMl()).isEqualTo(120);
+    }
+
+    @Test
+    void classifiesTemperatureAndCryAlongsideFeeding() {
+        List<CareRecordDraft> records = analyzer.analyze(
+                "오후 2시에 분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요",
+                referenceTime
+        );
+
+        assertThat(records).extracting(CareRecordDraft::recordType)
+                .containsExactly(CareRecordType.FEEDING, CareRecordType.TEMPERATURE, CareRecordType.CRY);
+        assertThat(records.get(1).temperatureCelsius()).isEqualByComparingTo(new BigDecimal("36.5"));
+        assertThat(records.get(2).cryType()).isEqualTo("OTHER");
+    }
+
+    @Test
+    void separatesEachCategoryMemoFromMixedTranscript() {
+        String transcript = "오전 8시에 분유 120ml 먹였어요. 2시간 낮잠을 잤어요. "
+                + "오후 2시에 아기 체온을 쟀는데 36.5도였어요. "
+                + "배고파서 3번 울었고 16분 동안 달랬어요.";
+
+        List<CareRecordDraft> records = analyzer.analyze(transcript, referenceTime);
+
+        assertThat(records).extracting(CareRecordDraft::recordType)
+                .containsExactly(
+                        CareRecordType.FEEDING,
+                        CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE,
+                        CareRecordType.CRY
+                );
+        assertThat(records).extracting(CareRecordDraft::memo).containsExactly(
+                "오전 8시에 분유 120ml 먹였어요",
+                "2시간 낮잠을 잤어요",
+                "오후 2시에 아기 체온을 쟀는데 36.5도였어요",
+                "배고파서 3번 울었고 16분 동안 달랬어요"
+        );
+    }
+
+    @Test
+    void classifiesTemperatureWrittenWithCelsiusSymbol() {
+        List<CareRecordDraft> records = analyzer.analyze("체온은 37.2℃예요", referenceTime);
+
+        assertThat(records).singleElement()
+                .satisfies(record -> {
+                    assertThat(record.recordType()).isEqualTo(CareRecordType.TEMPERATURE);
+                    assertThat(record.temperatureCelsius()).isEqualByComparingTo("37.2");
+                });
+    }
+
+    @Test
+    void rejectsTemperatureOutsideSupportedRange() {
+        assertThat(analyzer.analyze("체온이 46도예요", referenceTime)).isEmpty();
+    }
+
+    @Test
+    void classifiesCryReasonWhenExplicitlyMentioned() {
+        List<CareRecordDraft> records = analyzer.analyze("배고파서 울었어요", referenceTime);
+
+        assertThat(records).singleElement()
+                .satisfies(record -> {
+                    assertThat(record.recordType()).isEqualTo(CareRecordType.CRY);
+                    assertThat(record.cryType()).isEqualTo("HUNGER");
+                });
     }
 
     @Test

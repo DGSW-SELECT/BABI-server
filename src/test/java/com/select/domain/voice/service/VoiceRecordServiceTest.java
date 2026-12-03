@@ -206,7 +206,8 @@ class VoiceRecordServiceTest {
         MultipartFile audio = new MockMultipartFile(
                 "audio", "voice.webm", "audio/webm", "audio".getBytes(StandardCharsets.UTF_8)
         );
-        when(sttClient.transcribe(audio)).thenReturn(new SttResponse("분유 120ml 먹였어요"));
+        String transcript = "분유 120ml 먹이고 체온 36.5도, 아기가 3번 울었어요";
+        when(sttClient.transcribe(audio)).thenReturn(new SttResponse(transcript));
         when(careRecordAnalyzer.analyze(any(), any())).thenReturn(List.of(
                 new com.select.domain.care.analyzer.CareRecordDraft(
                         CareRecordType.FEEDING,
@@ -215,16 +216,42 @@ class VoiceRecordServiceTest {
                         null,
                         FeedingType.FORMULA,
                         null,
-                        "분유 120ml 먹였어요"
+                        transcript
+                ),
+                new com.select.domain.care.analyzer.CareRecordDraft(
+                        CareRecordType.TEMPERATURE,
+                        LocalDateTime.of(2026, 11, 16, 10, 0),
+                        null,
+                        null,
+                        null,
+                        null,
+                        transcript,
+                        new java.math.BigDecimal("36.5"),
+                        null
+                ),
+                new com.select.domain.care.analyzer.CareRecordDraft(
+                        CareRecordType.CRY,
+                        LocalDateTime.of(2026, 11, 16, 10, 0),
+                        null,
+                        null,
+                        null,
+                        null,
+                        transcript,
+                        null,
+                        "OTHER"
                 )
         ));
 
         ParsedVoiceRecordResponse response = voiceRecordService.parse(USER_ID, BABY_ID, audio);
 
-        assertThat(response.transcript()).isEqualTo("분유 120ml 먹였어요");
-        assertThat(response.items()).hasSize(1);
+        assertThat(response.transcript()).isEqualTo(transcript);
+        assertThat(response.items()).hasSize(3);
         assertThat(response.items().getFirst().type()).isEqualTo("feeding");
         assertThat(response.items().getFirst().label()).contains("120ml");
+        assertThat(response.items()).extracting(item -> item.type())
+                .containsExactly("feeding", "temperature", "cry");
+        assertThat(response.items().get(1).label()).contains("36.5");
+        assertThat(response.items().get(2).label()).contains("울음");
         assertThat(response.parsedAt()).isNotNull();
         verify(accountContextService).resolveForWrite(USER_ID, BABY_ID);
         verify(sttRequestRateLimiter).consume(USER_ID);
