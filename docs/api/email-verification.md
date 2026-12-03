@@ -12,6 +12,12 @@
 
 별도의 두 번째 가입 버튼은 필요하지 않다. 프론트엔드 코드는 이번 백엔드 변경 범위에 포함하지 않았다. 이메일 인증 토큰은 가입 권한만 증명하며, 로그인 JWT로 사용할 수 없다. 비밀번호·토큰은 콘솔/분석 이벤트/서버 로그에 기록하지 말고 브라우저 입력 상태에서만 짧게 보관한다.
 
+### 인증번호 발송 채널
+
+프론트엔드는 기존 `POST /auth/email/send`와 `POST /auth/email/verify` 경로를 그대로 사용한다. 발송 요청 본문은 `{"email":"user@example.com"}`이며, 성공 시 공통 `ApiResponse`의 `success=true`를 반환한다. 사용자가 실제 이메일로 받은 6자리 번호를 `/verify`에 보내고 응답의 `verificationToken`을 가입 요청에 전달한다.
+
+기본 `local`/`aws` 프로필에서는 Gmail SMTP가 발송한다. `local,discord-demo` 또는 `aws,discord-demo`에서는 Gmail SMTP 발송 후, Discord Webhook이 허용된 형식의 인증번호 사본을 비공개 시연 채널에 추가로 보낸다. Discord 메시지에는 이메일 주소가 포함되지 않는다. Gmail 발송 실패는 기존과 같이 `EMAIL_SEND_FAILED` HTTP 503이며 인증번호도 저장하지 않는다. SMTP 메일 발송 후 Discord 전달만 실패한 경우에는 이메일 인증을 계속 진행할 수 있다. 따라서 시연 프로필에서도 `MAIL_USERNAME`, `MAIL_PASSWORD`, Discord Webhook과 시연 전용 DB·Redis 설정이 필요하다.
+
 ## 인증번호 검증
 
 `POST /auth/email/verify`, 인증 불필요.
