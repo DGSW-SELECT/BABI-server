@@ -79,7 +79,7 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
     private static final Pattern TIME_MEMO_PREFIX_PATTERN = Pattern.compile(
             "(?:오전|오후|아침|점심|저녁|밤|새벽)?\\s*"
                     + "(?:열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|\\d{1,2})"
-                    + "\\s*시(?:\\s*\\d{1,2}\\s*분)?(?:에|부터|경)?\\s*(?:아기(?:의)?\\s*)?"
+                    + "\\s*시(?!간)(?:\\s*\\d{1,2}\\s*분)?(?:에|부터|경)?\\s*(?:아기(?:의)?\\s*)?"
     );
 
     private static final Map<String, Integer> KOREAN_HOURS = Map.ofEntries(
@@ -179,7 +179,7 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
                 .toList();
     }
 
-    private CareRecordDraft withCategoryMemo(
+    CareRecordDraft withCategoryMemo(
             CareRecordDraft draft,
             String transcript,
             List<CareRecordDraft> drafts
@@ -241,7 +241,9 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
     }
 
     private int cryMemoStart(String transcript) {
-        Matcher cryMatcher = CRY_PATTERN.matcher(NEGATED_CRY_PATTERN.matcher(transcript).replaceAll(""));
+        String positiveCryText = NEGATED_CRY_PATTERN.matcher(transcript)
+                .replaceAll(match -> " ".repeat(match.group().length()));
+        Matcher cryMatcher = CRY_PATTERN.matcher(positiveCryText);
         if (!cryMatcher.find()) {
             return -1;
         }
