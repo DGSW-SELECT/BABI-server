@@ -133,4 +133,55 @@ class VoiceRecordSaveIntegrationTest {
                         CareRecordType.TEMPERATURE, CareRecordType.CRY
                 );
     }
+
+    @Test
+    void confirmedTemperatureAndCryTranscriptStoresOnlyMatchingMemoInEachCategory() {
+        LocalDateTime parsedAt = LocalDateTime.now();
+        String transcript = "오후 2시에 아기 체온을 쟀는데 36.5도였어요. "
+                + "배고파서 3번 울었고 16분 동안 달랬어요.";
+
+        VoiceRecordSavedResponse response = voiceRecordService.saveParsed(
+                user.getId(),
+                baby.getId(),
+                new ParsedVoiceRecordRequest(transcript, List.of(), parsedAt)
+        );
+
+        assertThat(response.ok()).isTrue();
+        assertThat(voiceInputRepository.findById(response.voiceInputId()))
+                .isPresent()
+                .get()
+                .extracting(input -> input.getTranscript())
+                .isEqualTo(transcript);
+        assertThat(response.careRecords())
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(CareRecordType.TEMPERATURE, CareRecordType.CRY);
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.TEMPERATURE)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5");
+                    assertThat(record.note())
+                            .isEqualTo("오후 2시에 아기 체온을 쟀는데 36.5도였어요");
+                });
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.CRY)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.cryType()).isEqualTo("HUNGER");
+                    assertThat(record.note()).isEqualTo("배고파서 3번 울었고 16분 동안 달랬어요");
+                });
+
+        var listedRecords = careRecordRepository.findDay(
+                baby.getId(), parsedAt.toLocalDate(), null, null, 10, 0
+        );
+        assertThat(listedRecords)
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(CareRecordType.TEMPERATURE, CareRecordType.CRY);
+        assertThat(listedRecords)
+                .extracting(record -> record.note())
+                .containsExactlyInAnyOrder(
+                        "오후 2시에 아기 체온을 쟀는데 36.5도였어요",
+                        "배고파서 3번 울었고 16분 동안 달랬어요"
+                );
+    }
 }
