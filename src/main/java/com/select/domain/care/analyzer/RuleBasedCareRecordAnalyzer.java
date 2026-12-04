@@ -36,7 +36,7 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
             "(\\d+)\\s*시간(?:\\s*(\\d+)\\s*분)?"
     );
     private static final Pattern MINUTE_DURATION_PATTERN = Pattern.compile(
-            "(\\d+)\\s*분\\s*(?:동안|정도)?\\s*(?:잠|잤|수면)"
+            "(\\d+)\\s*분\\s*(?:동안|정도)?\\s*(?:낮잠|밤잠|잠|잤|수면|재웠)"
     );
     private static final Pattern SLEEP_MINUTE_DURATION_PATTERN = Pattern.compile(
             "(?:잠|잤|수면)[^0-9]{0,6}(\\d+)\\s*분"
@@ -63,7 +63,7 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
             "낮잠|밤잠|수면|잠들|잠을|잠이|잤|재웠"
     );
     private static final Pattern SLEEP_DURATION_PREFIX_PATTERN = Pattern.compile(
-            "(?:\\d+\\s*시간(?:\\s*\\d+\\s*분)?|\\d+\\s*분)\\s*$"
+            "(?:\\d+\\s*시간(?:\\s*\\d+\\s*분)?|\\d+\\s*분)\\s*(?:동안|정도)?\\s*$"
     );
     private static final Pattern TEMPERATURE_MEMO_CUE_PATTERN = Pattern.compile(
             "체온|체열|(?<![가-힣])열(?=\\s|이|은|도|인데)"
@@ -184,6 +184,10 @@ public class RuleBasedCareRecordAnalyzer implements CareRecordAnalyzer {
             String transcript,
             List<CareRecordDraft> drafts
     ) {
+        if (draft.recordType() == CareRecordType.DIAPER) {
+            return draft;
+        }
+
         int start = categoryMemoStart(transcript, draft.recordType());
         if (start < 0) {
             return draft;

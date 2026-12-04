@@ -184,4 +184,35 @@ class VoiceRecordSaveIntegrationTest {
                         "배고파서 3번 울었고 16분 동안 달랬어요"
                 );
     }
+
+    @Test
+    void confirmedFeedingAndSleepTranscriptStoresSplitMemos() {
+        LocalDateTime parsedAt = LocalDateTime.of(2026, 12, 4, 15, 0);
+        String transcript = "오전 8시에 분유 120ml 먹였어요. 30분 동안 낮잠 잤어요.";
+
+        VoiceRecordSavedResponse response = voiceRecordService.saveParsed(
+                user.getId(),
+                baby.getId(),
+                new ParsedVoiceRecordRequest(transcript, List.of(), parsedAt)
+        );
+
+        assertThat(response.careRecords())
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(CareRecordType.FEEDING, CareRecordType.SLEEP);
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.FEEDING)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.amountMl()).isEqualTo(120);
+                    assertThat(record.occurredAt()).isEqualTo(LocalDateTime.of(2026, 12, 4, 8, 0));
+                    assertThat(record.note()).isEqualTo("오전 8시에 분유 120ml 먹였어요");
+                });
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.SLEEP)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.sleepEndAt()).isEqualTo(LocalDateTime.of(2026, 12, 4, 8, 30));
+                    assertThat(record.note()).isEqualTo("30분 동안 낮잠 잤어요");
+                });
+    }
 }

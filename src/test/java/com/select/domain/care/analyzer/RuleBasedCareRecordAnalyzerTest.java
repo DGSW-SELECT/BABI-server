@@ -143,6 +143,18 @@ class RuleBasedCareRecordAnalyzerTest {
     }
 
     @Test
+    void doesNotSplitDiaperMemo() {
+        String transcript = "분유 120ml 먹이고 기저귀 갈았어";
+
+        List<CareRecordDraft> records = analyzer.analyze(transcript, referenceTime);
+
+        assertThat(records).extracting(CareRecordDraft::recordType)
+                .containsExactly(CareRecordType.FEEDING, CareRecordType.DIAPER);
+        assertThat(records.get(0).memo()).isEqualTo("분유 120ml 먹이고");
+        assertThat(records.get(1).memo()).isEqualTo(transcript);
+    }
+
+    @Test
     void classifiesFeedingSleepTemperatureAndCryFromOneTranscript() {
         String transcript = "오후 2시에 분유 120ml 먹이고 2시간 낮잠 잤고 체온 36.5도, 배고파서 아기가 3번 울었어요";
         List<CareRecordDraft> records = analyzer.analyze(
@@ -188,6 +200,39 @@ class RuleBasedCareRecordAnalyzerTest {
                 "오후 2시에 아기 체온을 쟀는데 36.5도였어요",
                 "배고파서 3번 울었고 16분 동안 달랬어요"
         );
+    }
+
+    @Test
+    void includesSleepDurationInSleepMemoWithoutLeakingIntoFeedingMemo() {
+        String transcript = "오전 8시에 분유 120ml 먹였어요. 30분 동안 낮잠 잤어요. "
+                + "오후 2시에 체온 36.5도였어요. 배고파서 3번 울었고 16분 동안 달랬어요.";
+
+        List<CareRecordDraft> records = analyzer.analyze(transcript, referenceTime);
+
+        assertThat(records).extracting(CareRecordDraft::recordType)
+                .containsExactly(
+                        CareRecordType.FEEDING,
+                        CareRecordType.SLEEP,
+                        CareRecordType.TEMPERATURE,
+                        CareRecordType.CRY
+                );
+        assertThat(records).extracting(CareRecordDraft::memo).containsExactly(
+                "오전 8시에 분유 120ml 먹였어요",
+                "30분 동안 낮잠 잤어요",
+                "오후 2시에 체온 36.5도였어요",
+                "배고파서 3번 울었고 16분 동안 달랬어요"
+        );
+    }
+
+    @Test
+    void includesApproximateSleepDurationInMemo() {
+        List<CareRecordDraft> records = analyzer.analyze("30분 정도 잤어요", referenceTime);
+
+        assertThat(records).singleElement()
+                .satisfies(record -> {
+                    assertThat(record.recordType()).isEqualTo(CareRecordType.SLEEP);
+                    assertThat(record.memo()).isEqualTo("30분 정도 잤어요");
+                });
     }
 
     @Test
