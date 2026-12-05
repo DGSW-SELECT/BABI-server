@@ -10,7 +10,7 @@ BABI 서비스의 Spring Boot 백엔드 프로젝트입니다.
 
 ## Discord 시연 환경과 로컬 실행
 
-기본 `local`/`aws` 프로필은 기존 Gmail SMTP 발송을 사용합니다. Discord는 `local,discord-demo` 또는 `aws,discord-demo` 프로필을 명시한 경우에만 활성화됩니다. Discord 인증은 이메일 소유권을 증명하지 **않는 시연 전용**이며, 일반 이메일 형식의 주소도 입력할 수 있습니다. 인증번호는 입력한 이메일의 메일함이 아닌 Discord 채널에 전송됩니다. 실제 사용자 계정이나 데이터로 운영하지 말고 접근이 제한된 비공개 Discord 채널을 사용하세요. 채널의 인증번호와 초대 코드를 볼 수 있는 사람은 이를 사용할 수 있습니다. Discord에는 주소와 초대 링크를 보내지 않습니다.
+기본 `local`/`aws` 프로필은 Gmail SMTP 발송을 사용합니다. `local,discord-demo` 또는 `aws,discord-demo`에서는 Gmail 이메일을 발송하고, 지원되는 인증번호·초대 코드의 주소가 제거된 사본을 Discord 채널에도 보냅니다. 이때도 Discord는 이메일 소유권을 증명하지 **않는 시연용 보조 알림**이며, 일반 이메일 형식 주소로 실제 메일을 발송합니다. 이메일 발송이 실패하면 요청은 실패하고 코드는 저장되지 않습니다. 이메일 발송이 성공한 뒤 Discord가 실패하면 이메일 인증은 계속 사용할 수 있고 서버 로그에는 민감한 내용 없이 실패 사실만 남습니다. 시연 프로필은 실제 사용자 계정이나 운영 데이터를 사용하지 말고, 접근이 제한된 비공개 Discord 채널과 전용 DB·Redis를 사용하세요. 채널의 인증번호와 초대 코드를 볼 수 있는 사람은 이를 사용할 수 있습니다. Discord에는 주소와 초대 링크를 보내지 않습니다.
 
 기존 Compose의 `babi` DB와 Redis에는 연결하지 마세요. 별도의 MySQL 8.4 인스턴스에 `babi_discord_demo` DB와 `babi_user` 계정을 준비하고, 최종 스키마를 그 전용 DB에만 별도로 적용하세요. 서버는 `schema.sql`을 자동 실행하지 않으며(`spring.sql.init.mode: never`) Hibernate `validate`만 수행합니다. 공유 DB를 초기화하지 않습니다. 별도의 인증된 Redis 인스턴스도 필요합니다.
 
@@ -54,7 +54,7 @@ docker port babi-discord-demo-redis 6379
 | `JWT_SECRET`, `EMAIL_VERIFICATION_SECRET` | 각각 별도의 무작위 비밀값 |
 | `BABY_INVITATION_LINK_BASE_URL` | 기존 초대 API에 필요한 HTTPS 주소. Discord로 전송하지 않습니다. |
 
-일반 `local`/`aws` 프로필에서 Gmail 발송을 사용하려면 `.env`의 `MAIL_USERNAME`과 `MAIL_PASSWORD`를 실제 Gmail 주소와 앱 비밀번호로 설정합니다. `discord-demo` 프로필에서는 Discord가 발송을 담당하므로 해당 값이 필요하지 않습니다.
+Gmail 발송을 사용하려면 `.env` 또는 AWS의 비밀 환경 파일에서 `MAIL_USERNAME`과 `MAIL_PASSWORD`를 설정해야 합니다. `MAIL_USERNAME`에는 발신 Gmail 주소, `MAIL_PASSWORD`에는 해당 계정의 앱 비밀번호를 사용합니다. `discord-demo`에서도 이메일이 필수 발송 경로이고 Discord는 보조 사본을 보내므로 두 SMTP 값이 모두 필요합니다. 값이 없거나 잘못되면 인증번호 요청은 `EMAIL_SEND_FAILED`(HTTP 503)로 실패합니다.
 
 ### 웹후크 주소 변경
 
@@ -96,7 +96,7 @@ unset babi_admin_token babi_webhook
 
 실행 후 Swagger UI(`/swagger-ui.html`)에서 다음 순서로 테스트합니다. 실제 호출은 테스트 전용 서버에서만 하세요.
 
-1. `POST /auth/email/send`에 `{"email":"owner@example.invalid"}`를 전달하고 비공개 Discord 채널의 인증번호를 확인합니다.
+1. `POST /auth/email/send`에 `{"email":"owner@example.com"}`을 전달하고 해당 메일함에서 인증번호를 확인합니다. `discord-demo` 프로필에서는 주소가 제거된 인증번호 사본이 비공개 Discord 시연 채널에도 도착합니다.
 2. `POST /auth/email/verify`에 같은 이메일과 `code`를 전달하고 응답의 `verificationToken`을 받습니다.
 3. `POST /auth/signup`에 이메일, `password`, `passwordConfirm`, `nickname`, `verificationToken`을 전달한 뒤 `POST /auth/login`으로 로그인합니다. 정확한 요청·응답은 Swagger를 참조하세요.
 4. Bearer 액세스 토큰으로 `POST /babies`에서 아기를 등록하고 `GET /babies/{babyId}/invitation-code`로 코드를 발급합니다.
