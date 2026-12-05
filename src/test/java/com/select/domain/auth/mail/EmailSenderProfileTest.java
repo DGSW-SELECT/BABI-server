@@ -20,7 +20,8 @@ class EmailSenderProfileTest {
                 ? Map.of("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/123/test_token") : Map.of()));
         ctx.registerBean(ObjectMapper.class, () -> new ObjectMapper());
         ctx.registerBean(org.springframework.mail.javamail.JavaMailSender.class, () -> org.mockito.Mockito.mock(org.springframework.mail.javamail.JavaMailSender.class));
-        ctx.register(DiscordWebhookSettings.class, DiscordWebhookEmailSender.class);
+        ctx.register(DiscordWebhookSettings.class, DiscordWebhookEmailSender.class, DiscordDemoEmailSender.class);
+        ctx.register(DiscordDemoMailConfiguration.class);
         ctx.register(GmailEmailSender.class);
         return ctx;
     }
@@ -33,11 +34,13 @@ class EmailSenderProfileTest {
             }
         }
     }
-    @Test void discordIsTheOnlySenderInLocalProfile() {
+    @Test void discordDemoUsesGmailAndDiscordWithCombinedSenderAsPrimary() {
         try (var ctx = context(true)) {
             ctx.refresh();
-            assertEquals(1, ctx.getBeansOfType(EmailSender.class).size());
-            assertInstanceOf(DiscordWebhookEmailSender.class, ctx.getBean(EmailSender.class));
+            assertEquals(3, ctx.getBeansOfType(EmailSender.class).size());
+            assertNotNull(ctx.getBean(GmailEmailSender.class));
+            assertNotNull(ctx.getBean(DiscordWebhookEmailSender.class));
+            assertInstanceOf(DiscordDemoEmailSender.class, ctx.getBean(EmailSender.class));
         }
     }
     @Test void missingWebhookFailsStartupClearly() {
