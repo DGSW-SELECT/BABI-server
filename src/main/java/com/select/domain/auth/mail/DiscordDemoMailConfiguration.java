@@ -12,12 +12,12 @@ import java.util.concurrent.ThreadPoolExecutor;
 class DiscordDemoMailConfiguration {
 
     @Bean(defaultCandidate = false)
-    ThreadPoolTaskExecutor discordInvitationExecutor() {
+    ThreadPoolTaskExecutor discordNotificationExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(1);
         executor.setMaxPoolSize(1);
         executor.setQueueCapacity(8);
-        executor.setThreadNamePrefix("discord-invitation-");
+        executor.setThreadNamePrefix("discord-notification-");
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         return executor;
     }

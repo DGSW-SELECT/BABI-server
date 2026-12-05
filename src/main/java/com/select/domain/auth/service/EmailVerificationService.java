@@ -170,12 +170,14 @@ public class EmailVerificationService {
         }
         String key = generateKey(email);
         String verifiedKey = VERIFIED_PREFIX + email;
+        String subject = "[BABI] 이메일 인증번호 안내";
+        String body;
         try {
             String code = generateCode();
+            body = "BABI 이메일 인증번호는 " + code + "입니다.\n인증번호는 5분 동안 유효합니다.";
             String hashedCode = hashCode(email, code);
             // 기존 번호와 인증 완료 상태는 SMTP 실패 시에도 사용할 수 있어야 한다.
-            emailSender.send(email,"[BABI] 이메일 인증번호 안내",
-                    "BABI 이메일 인증번호는 " + code + "입니다.\n인증번호는 5분 동안 유효합니다.");
+            emailSender.send(email, subject, body);
             Long saveResult = redisTemplate.execute(
                     SAVE_CODE_SCRIPT,
                     List.of(key, verifiedKey, resendKey),
@@ -198,6 +200,7 @@ public class EmailVerificationService {
             throw new EmailVerificationException(
                     e instanceof DataAccessException ? ErrorCode.EMAIL_VERIFICATION_UNAVAILABLE : ErrorCode.EMAIL_SEND_FAILED, e);
         }
+        emailSender.queueDemoCopy(subject, body);
     }
 
     private String hashCode(String email, String code) {

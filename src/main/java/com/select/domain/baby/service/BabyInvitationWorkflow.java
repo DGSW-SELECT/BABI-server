@@ -121,24 +121,26 @@ public class BabyInvitationWorkflow {
             return new PreparedInvitation(invitation.getId(), code.value(), link, response(baby, invitation));
         });
 
-        // The invitation and code have committed before the external call. Re-lock the baby
-        // so rotation or ownership transfer cannot invalidate this message while it is sent.
-        return transact(() -> {
+        String subject = "[BABI] 아기 보호자 초대";
+        String body = "BABI 아기 보호자로 초대되었습니다.\n초대 코드: " + prepared.code()
+                + "\n초대 링크: " + prepared.link() + "\n이메일 초대 유효기간: " + prepared.response().expiresAt()
+                + "\n로그인한 후 초대 코드를 입력해 주세요.";
+        // Re-lock the baby so rotation or ownership transfer cannot invalidate the email while it is sent.
+        BabyInvitationResponse delivered = transact(() -> {
             lockOwnedBaby(babyId, userId);
             var current = requireUsableCode(codes.findByIdForUpdate(babyId).orElseThrow(this::invalid));
             var invitation = invitations.findForUpdate(babyId, email).orElseThrow(this::invalid);
             if (!current.value().equals(prepared.code()) || !invitation.getId().equals(prepared.invitationId())
                     || !invitation.usable(Instant.now())) throw invalid();
             try {
-                sender.send(email, "[BABI] 아기 보호자 초대",
-                        "BABI 아기 보호자로 초대되었습니다.\n초대 코드: " + prepared.code()
-                                + "\n초대 링크: " + prepared.link() + "\n이메일 초대 유효기간: " + prepared.response().expiresAt()
-                                + "\n로그인한 후 초대 코드를 입력해 주세요.");
+                sender.send(email, subject, body);
             } catch (RuntimeException e) {
                 throw new BabyInvitationException(ErrorCode.INVITATION_SEND_FAILED);
             }
             return prepared.response();
         });
+        sender.queueDemoCopy(subject, body);
+        return delivered;
     }
 
     private record PreparedInvitation(Long invitationId, String code, String link, BabyInvitationResponse response) {}
