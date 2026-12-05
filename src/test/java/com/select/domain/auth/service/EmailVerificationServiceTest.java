@@ -33,12 +33,14 @@ import static org.mockito.Mockito.*;
 class EmailVerificationServiceTest {
 
     private StringRedisTemplate redis;
+    private EmailSender sender;
     private EmailVerificationService service;
 
     @BeforeEach
     void setUp() {
         redis = mock(StringRedisTemplate.class);
-        service = new EmailVerificationService(mock(EmailSender.class), redis, "test-only-secret");
+        sender = mock(EmailSender.class);
+        service = new EmailVerificationService(sender, redis, "test-only-secret");
     }
 
     @AfterEach
@@ -150,6 +152,32 @@ class EmailVerificationServiceTest {
                 () -> service.sendVerificationCode("user@example.com")).getErrorCode());
         verify(redis).execute(any(RedisScript.class), eq(List.of("email:resend:user@example.com")), anyString());
         verify(redis, never()).execute(any(RedisScript.class), eq(List.of("email:verification:user@example.com")), anyString());
+        verify(sender, never()).queueDemoCopy(anyString(), anyString());
+    }
+
+    @Test
+    void supersededSendDoesNotQueueDiscord() {
+        var values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(redis.execute(any(RedisScript.class), anyList(), anyString(), anyString(), anyString())).thenReturn(0L);
+
+        assertEquals(ErrorCode.EMAIL_VERIFICATION_UNAVAILABLE, assertThrows(EmailVerificationException.class,
+                () -> service.sendVerificationCode("user@example.com")).getErrorCode());
+        verify(sender, never()).queueDemoCopy(anyString(), anyString());
+    }
+
+    @Test
+    void gmailFailureDoesNotSaveCodeOrQueueDiscord() {
+        var values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        doThrow(new IllegalStateException("smtp failure")).when(sender).send(anyString(), anyString(), anyString());
+
+        assertEquals(ErrorCode.EMAIL_SEND_FAILED, assertThrows(EmailVerificationException.class,
+                () -> service.sendVerificationCode("user@example.com")).getErrorCode());
+        verify(redis, never()).execute(any(RedisScript.class), anyList(), anyString(), anyString(), anyString());
+        verify(sender, never()).queueDemoCopy(anyString(), anyString());
     }
 
     @Test
@@ -181,8 +209,12 @@ class EmailVerificationServiceTest {
         try {
             Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar"));
             verification.sendVerificationCode("user@example.com");
+            var order = inOrder(sender, redis);
             var body = org.mockito.ArgumentCaptor.forClass(String.class);
-            verify(sender).send(eq("user@example.com"), anyString(), body.capture());
+            String subject = "[BABI] 이메일 인증번호 안내";
+            order.verify(sender).send(eq("user@example.com"), eq(subject), body.capture());
+            order.verify(redis).execute(any(RedisScript.class), anyList(), anyString(), eq("300000"), anyString());
+            order.verify(sender).queueDemoCopy(subject, body.getValue());
             assertTrue(body.getValue().matches("(?s).*인증번호는 [0-9]{6}입니다.*"));
         } finally {
             Locale.setDefault(Locale.Category.FORMAT, previous);
