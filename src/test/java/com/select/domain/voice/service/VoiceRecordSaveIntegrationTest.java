@@ -98,22 +98,32 @@ class VoiceRecordSaveIntegrationTest {
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.FEEDING)
                 .singleElement()
-                .satisfies(record -> assertThat(record.amountMl()).isEqualTo(120));
+                .satisfies(record -> {
+                    assertThat(record.amountMl()).isEqualTo(120);
+                    assertThat(record.note()).isEqualTo("오후 2시에 분유 120ml 먹이고");
+                });
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.TEMPERATURE)
                 .singleElement()
-                .satisfies(record -> assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5"));
+                .satisfies(record -> {
+                    assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5");
+                    assertThat(record.note()).isEqualTo("체온 36.5도");
+                });
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.SLEEP)
                 .singleElement()
-                .satisfies(record -> assertThat(record.sleepEndAt())
-                        .isEqualTo(LocalDateTime.of(parsedAt.toLocalDate(), java.time.LocalTime.of(16, 0))));
+                .satisfies(record -> {
+                    assertThat(record.sleepEndAt())
+                            .isEqualTo(LocalDateTime.of(parsedAt.toLocalDate(), java.time.LocalTime.of(16, 0)));
+                    assertThat(record.note()).isEqualTo("2시간 낮잠 잤고");
+                });
         assertThat(response.careRecords())
                 .filteredOn(record -> record.recordType() == CareRecordType.CRY)
                 .singleElement()
                 .satisfies(record -> {
                     assertThat(record.cryType()).isEqualTo("HUNGER");
                     assertThat(record.voiceInputId()).isNull();
+                    assertThat(record.note()).isEqualTo("배고파서 아기가 3번 울었어요");
                 });
         assertThat(careRecordRepository.findDay(
                 baby.getId(), parsedAt.toLocalDate(), null, null, 10, 0
@@ -122,5 +132,87 @@ class VoiceRecordSaveIntegrationTest {
                         CareRecordType.FEEDING, CareRecordType.SLEEP,
                         CareRecordType.TEMPERATURE, CareRecordType.CRY
                 );
+    }
+
+    @Test
+    void confirmedTemperatureAndCryTranscriptStoresOnlyMatchingMemoInEachCategory() {
+        LocalDateTime parsedAt = LocalDateTime.now();
+        String transcript = "오후 2시에 아기 체온을 쟀는데 36.5도였어요. "
+                + "배고파서 3번 울었고 16분 동안 달랬어요.";
+
+        VoiceRecordSavedResponse response = voiceRecordService.saveParsed(
+                user.getId(),
+                baby.getId(),
+                new ParsedVoiceRecordRequest(transcript, List.of(), parsedAt)
+        );
+
+        assertThat(response.ok()).isTrue();
+        assertThat(voiceInputRepository.findById(response.voiceInputId()))
+                .isPresent()
+                .get()
+                .extracting(input -> input.getTranscript())
+                .isEqualTo(transcript);
+        assertThat(response.careRecords())
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(CareRecordType.TEMPERATURE, CareRecordType.CRY);
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.TEMPERATURE)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.temperatureCelsius()).isEqualByComparingTo("36.5");
+                    assertThat(record.note())
+                            .isEqualTo("오후 2시에 아기 체온을 쟀는데 36.5도였어요");
+                });
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.CRY)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.cryType()).isEqualTo("HUNGER");
+                    assertThat(record.note()).isEqualTo("배고파서 3번 울었고 16분 동안 달랬어요");
+                });
+
+        var listedRecords = careRecordRepository.findDay(
+                baby.getId(), parsedAt.toLocalDate(), null, null, 10, 0
+        );
+        assertThat(listedRecords)
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(CareRecordType.TEMPERATURE, CareRecordType.CRY);
+        assertThat(listedRecords)
+                .extracting(record -> record.note())
+                .containsExactlyInAnyOrder(
+                        "오후 2시에 아기 체온을 쟀는데 36.5도였어요",
+                        "배고파서 3번 울었고 16분 동안 달랬어요"
+                );
+    }
+
+    @Test
+    void confirmedFeedingAndSleepTranscriptStoresSplitMemos() {
+        LocalDateTime parsedAt = LocalDateTime.of(2026, 12, 4, 15, 0);
+        String transcript = "오전 8시에 분유 120ml 먹였어요. 30분 동안 낮잠 잤어요.";
+
+        VoiceRecordSavedResponse response = voiceRecordService.saveParsed(
+                user.getId(),
+                baby.getId(),
+                new ParsedVoiceRecordRequest(transcript, List.of(), parsedAt)
+        );
+
+        assertThat(response.careRecords())
+                .extracting(record -> record.recordType())
+                .containsExactlyInAnyOrder(CareRecordType.FEEDING, CareRecordType.SLEEP);
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.FEEDING)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.amountMl()).isEqualTo(120);
+                    assertThat(record.occurredAt()).isEqualTo(LocalDateTime.of(2026, 12, 4, 8, 0));
+                    assertThat(record.note()).isEqualTo("오전 8시에 분유 120ml 먹였어요");
+                });
+        assertThat(response.careRecords())
+                .filteredOn(record -> record.recordType() == CareRecordType.SLEEP)
+                .singleElement()
+                .satisfies(record -> {
+                    assertThat(record.sleepEndAt()).isEqualTo(LocalDateTime.of(2026, 12, 4, 8, 30));
+                    assertThat(record.note()).isEqualTo("30분 동안 낮잠 잤어요");
+                });
     }
 }
