@@ -7,6 +7,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -50,9 +51,13 @@ class DiscordDemoFlowIntegrationTest {
     @MockitoBean EmailSender sender;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private HttpServer webhook;
+    private ThreadPoolTaskExecutor notificationExecutor;
     private final LinkedBlockingQueue<String> messages = new LinkedBlockingQueue<>();
 
-    @AfterEach void stopMock() { if (webhook != null) webhook.stop(0); }
+    @AfterEach void stopMocks() {
+        if (webhook != null) webhook.stop(0);
+        if (notificationExecutor != null) notificationExecutor.shutdown();
+    }
 
     @Test void signupLoginAndInviteThroughDiscordTransport() throws Exception {
         webhook = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -62,9 +67,7 @@ class DiscordDemoFlowIntegrationTest {
             exchange.close();
         });
         webhook.start();
-        var discord = new DiscordWebhookEmailSender(URI.create("http://127.0.0.1:" + webhook.getAddress().getPort() + "/webhook"), json, client);
-        doAnswer(call -> { discord.send(call.getArgument(0), call.getArgument(1), call.getArgument(2)); return null; })
-                .when(sender).send(anyString(), anyString(), anyString());
+        configureDiscordMirror();
         String unique = UUID.randomUUID().toString().replace("-", "");
         String ownerEmail = "owner" + unique + "@example.com";
         String guestEmail = "guest" + unique + "@example.com";
@@ -88,7 +91,7 @@ class DiscordDemoFlowIntegrationTest {
         assertTrue(members.toString().contains("GUARDIAN"));
     }
 
-    @Test void timedOutInvitationReleasesLockAndKeepsCommittedCode() throws Exception {
+    @Test void pendingDiscordInvitationDoesNotBlockResponseOrBabyLock() throws Exception {
         var invitationReceived = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         webhook = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -105,24 +108,34 @@ class DiscordDemoFlowIntegrationTest {
             exchange.close();
         });
         webhook.start();
-        var discord = new DiscordWebhookEmailSender(URI.create("http://127.0.0.1:" + webhook.getAddress().getPort() + "/webhook"), json, client);
-        doAnswer(call -> { discord.send(call.getArgument(0), call.getArgument(1), call.getArgument(2)); return null; })
-                .when(sender).send(anyString(), anyString(), anyString());
+        configureDiscordMirror();
         String unique = UUID.randomUUID().toString().replace("-", "");
         String owner = signupAndLogin("owner" + unique + "@example.com");
         long babyId = request("POST", "/babies", owner, Map.of("name", "시연 아기", "birthDate", "2025-01-01"), 200)
                 .path("data").path("babyId").asLong();
         try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-            var send = executor.submit(() -> request("POST", "/babies/" + babyId + "/invitations", owner,
-                    Map.of("email", "guest" + unique + "@example.com"), 503));
             try {
+                var send = executor.submit(() -> request("POST", "/babies/" + babyId + "/invitations", owner,
+                        Map.of("email", "guest" + unique + "@example.com"), 200));
                 assertTrue(invitationReceived.await(5, TimeUnit.SECONDS));
+                assertTrue(send.get(3, TimeUnit.SECONDS).path("success").asBoolean());
                 var lookup = executor.submit(() -> request("GET", "/babies/" + babyId + "/invitation-code", owner, null, 200));
-                assertThrows(java.util.concurrent.TimeoutException.class, () -> lookup.get(300, TimeUnit.MILLISECONDS));
-                assertEquals("INVITATION_SEND_FAILED", send.get(10, TimeUnit.SECONDS).path("error").path("code").asString());
-                assertTrue(lookup.get(5, TimeUnit.SECONDS).path("data").path("code").asString().matches("[A-Z0-9]{6}"));
+                assertTrue(lookup.get(3, TimeUnit.SECONDS).path("data").path("code").asString().matches("[A-Z0-9]{6}"));
             } finally { release.countDown(); }
         }
+    }
+
+    private void configureDiscordMirror() {
+        var endpoint = URI.create("http://127.0.0.1:" + webhook.getAddress().getPort() + "/webhook");
+        var discord = new DiscordWebhookEmailSender(endpoint, json, client);
+        notificationExecutor = new DiscordDemoMailConfiguration().discordNotificationExecutor();
+        notificationExecutor.initialize();
+        var demoSender = new DiscordDemoEmailSender(org.mockito.Mockito.mock(GmailEmailSender.class), discord,
+                notificationExecutor);
+        doAnswer(call -> {
+            demoSender.queueDemoCopy(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(sender).queueDemoCopy(anyString(), anyString());
     }
 
     private String signupAndLogin(String email) throws Exception {

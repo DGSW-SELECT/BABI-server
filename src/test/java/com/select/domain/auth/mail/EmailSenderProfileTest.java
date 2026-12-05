@@ -21,6 +21,7 @@ class EmailSenderProfileTest {
         ctx.registerBean(ObjectMapper.class, () -> new ObjectMapper());
         ctx.registerBean(org.springframework.mail.javamail.JavaMailSender.class, () -> org.mockito.Mockito.mock(org.springframework.mail.javamail.JavaMailSender.class));
         ctx.register(DiscordWebhookSettings.class, DiscordWebhookEmailSender.class, DiscordDemoEmailSender.class);
+        ctx.register(DiscordDemoMailConfiguration.class);
         ctx.register(GmailEmailSender.class);
         return ctx;
     }
