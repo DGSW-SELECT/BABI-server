@@ -1,5 +1,6 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.baby.entity.BabyFeature;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.handover.dto.request.HandoverMemoCreateRequest;
@@ -68,12 +69,12 @@ public class HandoverMemoService {
     }
 
     private Long requireAuthor(Long userId, Long babyId) {
-        return access.findMemberId(userId, babyId, "CARE_WRITE", true)
+        return access.findMemberId(userId, babyId, BabyFeature.HANDOVER.writePermission(), true)
                 .orElseThrow(() -> new AccessDeniedException("메모 작성 권한이 없습니다."));
     }
 
     private void requireReader(Long userId, Long babyId) {
-        access.findMemberId(userId, babyId, "CARE_READ", false)
+        access.findMemberId(userId, babyId, BabyFeature.HANDOVER.readPermission(), false)
                 .orElseThrow(() -> new AccessDeniedException("메모 조회 권한이 없습니다."));
     }
 

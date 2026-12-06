@@ -165,6 +165,9 @@ public class BabyService {
         }
         owner.changeRole(BabyRole.GUARDIAN);
         newOwner.changeRole(BabyRole.OWNER);
-        babyPermissionRepository.save(new BabyPermission(babyId, owner.getId(), BabyPermission.CARE_ALL));
+        if (!babyPermissionRepository.existsByBabyIdAndBabyMemberIdAndPermission(
+                babyId, owner.getId(), BabyPermission.FEATURES_MANAGED)) {
+            babyPermissionRepository.save(new BabyPermission(babyId, owner.getId(), BabyPermission.CARE_ALL));
+        }
     }
 }

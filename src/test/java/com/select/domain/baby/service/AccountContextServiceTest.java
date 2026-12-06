@@ -35,18 +35,18 @@ class AccountContextServiceTest {
 
     @Test
     void resolvesSingleAccessibleBabyWithoutBabyId() {
-        when(babyAccessRepository.findAccessibleMembers(USER_ID, AccountContextService.CARE_WRITE, true))
+        when(babyAccessRepository.findAccessibleMembers(USER_ID, "VOICE_WRITE", true))
                 .thenReturn(List.of(new BabyAccessRepository.BabyMemberAccess(1L, 11L)));
 
         AccountContextService.AccountContext result = accountContextService.resolveForWrite(USER_ID, null);
 
         assertThat(result).isEqualTo(new AccountContextService.AccountContext(1L, 11L));
-        verify(babyAccessRepository).findAccessibleMembers(USER_ID, AccountContextService.CARE_WRITE, true);
+        verify(babyAccessRepository).findAccessibleMembers(USER_ID, "VOICE_WRITE", true);
     }
 
     @Test
     void requiresBabySelectionWhenMultipleBabiesAreAccessible() {
-        when(babyAccessRepository.findAccessibleMembers(USER_ID, AccountContextService.CARE_READ, false))
+        when(babyAccessRepository.findAccessibleMembers(USER_ID, "VOICE_READ", false))
                 .thenReturn(List.of(
                         new BabyAccessRepository.BabyMemberAccess(1L, 11L),
                         new BabyAccessRepository.BabyMemberAccess(2L, 22L)
@@ -58,7 +58,7 @@ class AccountContextServiceTest {
 
     @Test
     void deniesWhenUserHasNoAccessibleBabyForRequestedPermission() {
-        when(babyAccessRepository.findAccessibleMembers(USER_ID, AccountContextService.CARE_WRITE, true))
+        when(babyAccessRepository.findAccessibleMembers(USER_ID, "VOICE_WRITE", true))
                 .thenReturn(List.of());
 
         assertThatThrownBy(() -> accountContextService.resolveForWrite(USER_ID, null))
@@ -72,7 +72,7 @@ class AccountContextServiceTest {
                 .birthDate(java.time.LocalDate.of(2025, 1, 1))
                 .createdByUserId(USER_ID)
                 .build()));
-        when(babyAccessRepository.findMemberId(USER_ID, 1L, AccountContextService.CARE_WRITE, true))
+        when(babyAccessRepository.findMemberId(USER_ID, 1L, "VOICE_WRITE", true))
                 .thenReturn(Optional.of(11L));
 
         AccountContextService.AccountContext result = accountContextService.resolveForWrite(USER_ID, 1L);

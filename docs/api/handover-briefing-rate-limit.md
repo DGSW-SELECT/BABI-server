@@ -6,8 +6,8 @@
 - `GET /babi/api/babies/{babyId}/handover-briefings/latest`: 저장된 최신 브리핑 조회
 - 인증: `Authorization: Bearer <accessToken>`
 
-생성은 OWNER 또는 CARE_ALL/CARE_WRITE 권한이 있는 활성 멤버만 가능하다.
-최신 조회는 OWNER 또는 CARE_ALL/CARE_READ 권한이 있는 활성 멤버에게 허용하며 VIEWER도 읽기 권한이 있으면 조회할 수 있다.
+세부 권한을 저장한 보호자는 인수인계 작성과 육아 기록 조회 권한이 모두 있어야 브리핑을 생성할 수 있다.
+최신 조회는 OWNER 또는 인수인계 조회 권한이 있는 활성 멤버에게 허용한다. [기능 권한 문서](baby-member-permissions.md)를 참고한다.
 생성 시 수유·수면·체온·기저귀·울음의 익명 숫자 통계만 OpenAI Responses API에 전달한다.
 이름, 사용자·아기 ID, 보호자 메모, 육아 기록 메모, 음성 원문은 전달하지 않는다.
 생성된 `summary`의 마지막 줄은 `한 줄 정리: `로 시작하며 전체 브리핑을 한 문장으로 정리한다.
