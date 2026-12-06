@@ -142,6 +142,21 @@ class BabyMemberPermissionIntegrationTest {
     }
 
     @Test
+    void legacyViewerCanReadGrowthButCannotCreateRecords() throws Exception {
+        Long viewer = user();
+        member(baby, viewer, BabyRole.VIEWER);
+
+        JsonNode data = request(200, "GET", permissionPath(baby, viewer), owner, null).path("data");
+        assertFalse(data.path("managed").asBoolean());
+        assertTrue(data.path("permissions").path("GROWTH").path("read").asBoolean());
+        assertFalse(data.path("permissions").path("GROWTH").path("write").asBoolean());
+        request(200, "GET", group + "/growth-chart", viewer, null);
+        JsonNode rejected = request(403, "POST", group + "/growth-records", viewer,
+                Map.of("measuredDate", LocalDate.now().toString(), "heightCm", 70));
+        assertEquals("ACCESS_DENIED", rejected.path("error").path("code").asText());
+    }
+
+    @Test
     void transferredOwnerReturnsToPreviouslyConfiguredPermissions() throws Exception {
         put(Map.of(BabyFeature.GROWTH, READ));
 
