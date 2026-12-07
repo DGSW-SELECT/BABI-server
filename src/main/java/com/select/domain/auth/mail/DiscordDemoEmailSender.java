@@ -18,12 +18,12 @@ public class DiscordDemoEmailSender implements EmailSender {
 
     private static final Logger log = LoggerFactory.getLogger(DiscordDemoEmailSender.class);
 
-    private final GmailEmailSender emailSender;
+    private final SmtpEmailSender emailSender;
     private final DiscordWebhookEmailSender discordSender;
     private final TaskExecutor notificationExecutor;
 
     public DiscordDemoEmailSender(
-            GmailEmailSender emailSender,
+            SmtpEmailSender emailSender,
             DiscordWebhookEmailSender discordSender,
             @Qualifier("discordNotificationExecutor") TaskExecutor notificationExecutor
     ) {

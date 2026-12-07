@@ -10,7 +10,7 @@ BABI 서비스의 Spring Boot 백엔드 프로젝트입니다.
 
 ## Discord 시연 환경과 로컬 실행
 
-기본 `local`/`aws` 프로필은 Gmail SMTP 발송을 사용합니다. `local,discord-demo` 또는 `aws,discord-demo`에서는 Gmail 이메일을 발송하고, 지원되는 인증번호·초대 코드의 주소가 제거된 사본을 Discord 채널에도 보냅니다. 이때도 Discord는 이메일 소유권을 증명하지 **않는 시연용 보조 알림**이며, 일반 이메일 형식 주소로 실제 메일을 발송합니다. 이메일 발송이 실패하면 요청은 실패하고 코드는 저장되지 않습니다. 이메일 발송이 성공한 뒤 Discord가 실패하면 이메일 인증은 계속 사용할 수 있고 서버 로그에는 민감한 내용 없이 실패 사실만 남습니다. 시연 프로필은 실제 사용자 계정이나 운영 데이터를 사용하지 말고, 접근이 제한된 비공개 Discord 채널과 전용 DB·Redis를 사용하세요. 채널의 인증번호와 초대 코드를 볼 수 있는 사람은 이를 사용할 수 있습니다. Discord에는 주소와 초대 링크를 보내지 않습니다.
+기본 `local`/`aws` 프로필은 SMTP를 사용하며 기본 제공자는 Gmail입니다. `local,discord-demo` 또는 `aws,discord-demo`에서는 SMTP 발송과 인증번호 Redis 저장 또는 보호자 초대 DB 커밋이 성공한 뒤 코드 사본을 Discord 대기열에 넣습니다. Discord는 시연용 보조 알림이며 이메일 주소와 초대 링크는 보내지 않습니다. 코드가 채널에 표시되므로 접근이 제한된 비공개 Discord 채널과 시연 전용 DB·Redis를 사용하세요. Discord 전송 실패나 대기열 포화에도 이메일로 인증을 계속할 수 있습니다.
 
 기존 Compose의 `babi` DB와 Redis에는 연결하지 마세요. 별도의 MySQL 8.4 인스턴스에 `babi_discord_demo` DB와 `babi_user` 계정을 준비하고, 최종 스키마를 그 전용 DB에만 별도로 적용하세요. 서버는 `schema.sql`을 자동 실행하지 않으며(`spring.sql.init.mode: never`) Hibernate `validate`만 수행합니다. 공유 DB를 초기화하지 않습니다. 별도의 인증된 Redis 인스턴스도 필요합니다.
 
@@ -54,7 +54,19 @@ docker port babi-discord-demo-redis 6379
 | `JWT_SECRET`, `EMAIL_VERIFICATION_SECRET` | 각각 별도의 무작위 비밀값 |
 | `BABY_INVITATION_LINK_BASE_URL` | 기존 초대 API에 필요한 HTTPS 주소. Discord로 전송하지 않습니다. |
 
-Gmail 발송을 사용하려면 `.env` 또는 AWS의 비밀 환경 파일에서 `MAIL_USERNAME`과 `MAIL_PASSWORD`를 설정해야 합니다. `MAIL_USERNAME`에는 발신 Gmail 주소, `MAIL_PASSWORD`에는 해당 계정의 앱 비밀번호를 사용합니다. `discord-demo`에서도 이메일이 필수 발송 경로이고 Discord는 보조 사본을 보내므로 두 SMTP 값이 모두 필요합니다. 값이 없거나 잘못되면 인증번호 요청은 `EMAIL_SEND_FAILED`(HTTP 503)로 실패합니다.
+로컬은 `.env`, AWS는 `/etc/babi/app.env`에서 SMTP 값을 설정합니다. Gmail은 기존처럼 `MAIL_USERNAME`에 Gmail 주소, `MAIL_PASSWORD`에 앱 비밀번호를 사용합니다. `MAIL_FROM`을 생략하면 `MAIL_USERNAME`이 발신 주소가 됩니다.
+
+Resend로 전환하려면 발신 도메인을 먼저 인증하고 SMTP 발송용 API 키를 발급합니다. [Resend SMTP 설정 문서](https://resend.com/docs/send-with-smtp)를 참고하세요.
+
+```dotenv
+MAIL_HOST=smtp.resend.com
+MAIL_PORT=587
+MAIL_USERNAME=resend
+MAIL_PASSWORD=replace-with-resend-api-key
+MAIL_FROM=no-reply@verified-domain.example
+```
+
+기본 메일 설정은 STARTTLS를 요구합니다. 위 값의 자리표시자는 실제 값으로 교체하고 API 키는 비밀 설정 파일에만 넣습니다. AWS 담당자는 코드 배포 후 환경변수를 설정하고 `babi-server` 서비스를 재시작합니다. 이후 회원가입 메일과 보호자 초대 메일의 실제 수신을 확인합니다.
 
 ### 웹후크 주소 변경
 
@@ -84,7 +96,7 @@ printf '%s' "$babi_webhook" | curl --silent --show-error --fail-with-body \
 unset babi_admin_token babi_webhook
 ```
 
-응답이 HTTP 200이면 주소가 권한 `0600` 파일에 저장되며, 다음 발송부터 즉시 적용됩니다. 저장된 주소가 `DISCORD_WEBHOOK_URL`보다 우선합니다. 환경변수 예시를 복사했다면 URL 자리표시자를 지우거나 실제 주소로 교체하세요. API를 켠 경우 두 주소가 모두 없으면 기동은 가능하지만 첫 등록 전 발송 요청은 503입니다. 등록은 URL 형식과 저장 성공을 확인합니다. 실제 연결은 시연 웹에서 이메일 주소로 기존 `POST /auth/email/send`를 호출해 확인합니다. 프론트에는 관리 토큰이나 웹후크 주소를 제공하지 않습니다.
+응답이 HTTP 200이면 주소가 권한 `0600` 파일에 저장되며, 다음 발송부터 즉시 적용됩니다. 저장된 주소가 `DISCORD_WEBHOOK_URL`보다 우선합니다. 환경변수 예시를 복사했다면 URL 자리표시자를 지우거나 실제 주소로 교체하세요. API를 켠 경우 두 주소가 모두 없으면 기동은 가능하며, 첫 등록 전에는 Discord 사본 전송에 실패합니다. 등록은 URL 형식과 저장 성공을 확인합니다. 실제 연결은 시연 웹에서 이메일 주소로 기존 `POST /auth/email/send`를 호출해 확인합니다. 프론트에는 관리 토큰이나 웹후크 주소를 제공하지 않습니다.
 
 전용 Redis에 인증 후 키 `babi:discord-demo:isolation-marker`에 `BABI_DEMO_REDIS_MARKER`와 같은 값을 준비하세요. 예를 들어 `openssl rand -hex 32`로 비밀값을 만들 수 있습니다. 확인값은 전용 Redis를 잘못 연결하는 사고를 줄이지만, DB와 Redis에 실제 사용자 데이터가 없는지 직접 확인해야 합니다. 비밀번호나 Webhook URL을 로그에 출력하거나 공유하지 마세요.
 
@@ -102,7 +114,7 @@ unset babi_admin_token babi_webhook
 4. Bearer 액세스 토큰으로 `POST /babies`에서 아기를 등록하고 `GET /babies/{babyId}/invitation-code`로 코드를 발급합니다.
 5. `POST /babies/{babyId}/invitations`에 `{"email":"guardian@example.invalid"}`를 전달하면 Discord 채널에 초대 코드가 표시됩니다. 로그인한 다른 테스트 계정은 `/babies/invitations/check`, `/babies/invitations/accept`에 `{"code":"ABC123"}` 형식으로 입력할 수 있습니다.
 
-Discord 연결은 최대 3초, 요청은 최대 5초로 제한합니다. 응답 본문은 사용하지 않고 즉시 닫습니다. 초대 데이터는 발송 전에 커밋되지만, 유효한 코드와 권한을 유지하기 위해 발송 중 아기 행 잠금이 유지됩니다. 5초는 HTTP 요청 제한이며 전체 트랜잭션 시간의 보장은 아닙니다. 타임아웃 후 초대 기록은 남고 발송 API는 실패하므로 재발송할 수 있습니다. 커밋 직후 서버가 종료되면 자동 재시도되지 않습니다.
+Discord 연결은 최대 3초, 요청은 최대 5초로 제한합니다. Discord 전송은 별도 대기열에서 처리하며 API는 응답을 기다리지 않습니다. 보호자 초대는 SMTP 발송 중 아기 행을 잠그고 커밋이 끝난 뒤 알림을 등록합니다. 대기열은 메모리에만 보관하며 서버 종료나 발송 실패 시 자동 재시도하지 않습니다.
 
 ## 보호자 초대 발송 제한
 

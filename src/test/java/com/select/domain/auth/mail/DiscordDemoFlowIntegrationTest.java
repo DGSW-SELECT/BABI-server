@@ -130,7 +130,7 @@ class DiscordDemoFlowIntegrationTest {
         var discord = new DiscordWebhookEmailSender(endpoint, json, client);
         notificationExecutor = new DiscordDemoMailConfiguration().discordNotificationExecutor();
         notificationExecutor.initialize();
-        var demoSender = new DiscordDemoEmailSender(org.mockito.Mockito.mock(GmailEmailSender.class), discord,
+        var demoSender = new DiscordDemoEmailSender(org.mockito.Mockito.mock(SmtpEmailSender.class), discord,
                 notificationExecutor);
         doAnswer(call -> {
             demoSender.queueDemoCopy(call.getArgument(0), call.getArgument(1));
