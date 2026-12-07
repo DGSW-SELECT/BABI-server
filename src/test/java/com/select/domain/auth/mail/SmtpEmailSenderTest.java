@@ -17,13 +17,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(OutputCaptureExtension.class)
-class GmailEmailSenderTest {
+class SmtpEmailSenderTest {
     @Test
     void mailFailureLogsOnlyExceptionTypesAndRethrows(CapturedOutput output) {
         JavaMailSender transport = mock(JavaMailSender.class);
         MailSendException failure = new MailSendException("private-password-code", new IllegalStateException("private-smtp-detail"));
         doThrow(failure).when(transport).send(any(SimpleMailMessage.class));
-        GmailEmailSender sender = new GmailEmailSender(transport, "sender@example.invalid");
+        SmtpEmailSender sender = new SmtpEmailSender(transport, "sender@example.invalid");
 
         assertSame(failure, assertThrows(MailSendException.class,
                 () -> sender.send("recipient@example.invalid", "private-subject", "private-message")));
@@ -34,10 +34,10 @@ class GmailEmailSenderTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", " "})
-    void missingSmtpAccountFailsWithoutSendingMail(String from) {
+    @ValueSource(strings = {"", " ", "resend", "sender@example.invalid\r\nBcc: other@example.invalid"})
+    void invalidFromFailsWithoutSendingMail(String from) {
         JavaMailSender mailSender = mock(JavaMailSender.class);
-        var sender = new GmailEmailSender(mailSender, from);
+        var sender = new SmtpEmailSender(mailSender, from);
         var error = assertThrows(EmailVerificationException.class,
                 () -> sender.send("demo@example.invalid", "subject", "body"));
         assertEquals(ErrorCode.EMAIL_SEND_FAILED, error.getErrorCode());

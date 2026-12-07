@@ -21,11 +21,9 @@ class SmtpTimeoutConfigTest {
     private ApplicationContextRunner context(String profile) {
         return new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(MailSenderAutoConfiguration.class))
-                .withPropertyValues("MAIL_USERNAME=sender@example.invalid", "MAIL_PASSWORD=not-a-secret")
-                .withInitializer(application -> {
-                    application.getEnvironment().setActiveProfiles(profile);
-                    ConfigDataEnvironmentPostProcessor.applyTo(application.getEnvironment());
-                });
+                .withPropertyValues("spring.profiles.active=" + profile,
+                        "MAIL_USERNAME=sender@example.invalid", "MAIL_PASSWORD=not-a-secret")
+                .withInitializer(application -> ConfigDataEnvironmentPostProcessor.applyTo(application.getEnvironment()));
     }
 
     @Test void bothProfilesConfigureBoundedSmtpOperations() {
@@ -57,7 +55,7 @@ class SmtpTimeoutConfigTest {
                         .run(application -> {
                             assertNull(application.getStartupFailure());
                             var transport = application.getBean(JavaMailSenderImpl.class);
-                            var sender = new GmailEmailSender(transport, "sender@example.invalid");
+                            var sender = new SmtpEmailSender(transport, "sender@example.invalid");
                             long start = System.nanoTime();
                             assertThrows(MailException.class, () -> sender.send("recipient@example.invalid", "test", "test"));
                             long elapsed = Duration.ofNanos(System.nanoTime() - start).toMillis();
@@ -68,6 +66,21 @@ class SmtpTimeoutConfigTest {
                 release.countDown();
                 peer.get(12, TimeUnit.SECONDS);
             }
+        }
+    }
+
+    @Test void bothProfilesUseResendSmtpWhenConfigured() {
+        for (String profile : new String[]{"local", "aws"}) {
+            context(profile).withPropertyValues("MAIL_HOST=smtp.resend.com", "MAIL_PORT=2587",
+                    "MAIL_USERNAME=resend", "MAIL_PASSWORD=test-api-key").run(application -> {
+                assertNull(application.getStartupFailure());
+                var transport = application.getBean(JavaMailSenderImpl.class);
+                assertEquals("smtp.resend.com", transport.getHost());
+                assertEquals(2587, transport.getPort());
+                assertEquals("resend", transport.getUsername());
+                assertEquals("test-api-key", transport.getPassword());
+                assertEquals("true", transport.getJavaMailProperties().getProperty("mail.smtp.starttls.required"));
+            });
         }
     }
 }
