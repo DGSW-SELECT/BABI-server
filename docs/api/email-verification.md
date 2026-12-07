@@ -16,7 +16,7 @@
 
 프론트엔드는 기존 `POST /auth/email/send`와 `POST /auth/email/verify` 경로를 그대로 사용한다. 발송 요청 본문은 `{"email":"user@example.com"}`이며, 성공 시 공통 `ApiResponse`의 `success=true`를 반환한다. 사용자가 실제 이메일로 받은 6자리 번호를 `/verify`에 보내고 응답의 `verificationToken`을 가입 요청에 전달한다.
 
-기본 `local`/`aws` 프로필에서는 Gmail SMTP가 발송한다. `local,discord-demo` 또는 `aws,discord-demo`에서는 Gmail SMTP 발송과 Redis 인증번호 저장이 모두 성공하면 인증번호 사본을 Discord 대기열에 넣는다. API는 Discord 응답을 기다리지 않으며, Discord 메시지에는 이메일 주소가 포함되지 않는다. Gmail 발송 실패는 `EMAIL_SEND_FAILED` HTTP 503이며 인증번호도 저장하지 않는다. Redis 저장에 실패하면 Discord에도 보내지 않는다. 인증번호를 저장한 뒤 Discord 전송에 실패하거나 대기열이 가득 차도 이메일 인증을 계속할 수 있다. 시연 프로필에서도 `MAIL_USERNAME`, `MAIL_PASSWORD`, Discord Webhook과 시연 전용 DB·Redis 설정이 필요하다.
+기본 `local`/`aws` 프로필에서는 설정된 SMTP 서버로 발송한다. `local,discord-demo` 또는 `aws,discord-demo`에서는 SMTP 발송과 Redis 인증번호 저장이 모두 성공하면 인증번호 사본을 Discord 대기열에 넣는다. API는 Discord 응답을 기다리지 않으며, Discord 메시지에는 이메일 주소가 포함되지 않는다. SMTP 발송 실패는 `EMAIL_SEND_FAILED` HTTP 503이며 인증번호도 저장하지 않는다. Redis 저장에 실패하면 Discord에도 보내지 않는다. 인증번호를 저장한 뒤 Discord 전송에 실패하거나 대기열이 가득 차도 이메일 인증을 계속할 수 있다. 시연 프로필에서도 SMTP 설정, Discord Webhook과 시연 전용 DB·Redis 설정이 필요하다.
 
 ## 인증번호 검증
 

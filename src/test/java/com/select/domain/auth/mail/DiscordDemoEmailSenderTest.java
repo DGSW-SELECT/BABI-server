@@ -16,7 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class DiscordDemoEmailSenderTest {
 
-    private final GmailEmailSender emailSender = mock(GmailEmailSender.class);
+    private final SmtpEmailSender emailSender = mock(SmtpEmailSender.class);
     private final DiscordWebhookEmailSender discordSender = mock(DiscordWebhookEmailSender.class);
     private final TaskExecutor executor = mock(TaskExecutor.class);
     private final DiscordDemoEmailSender sender = new DiscordDemoEmailSender(emailSender, discordSender, executor);
