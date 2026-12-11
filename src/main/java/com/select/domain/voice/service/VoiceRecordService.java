@@ -120,6 +120,7 @@ public class VoiceRecordService {
     ) {
         AccountContextService.AccountContext prechecked =
                 accountContextService.resolveForWrite(userId, babyId);
+        accountContextService.requireCareWrite(userId, prechecked.babyId());
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime referenceTime = request.parsedAt() == null ? now : request.parsedAt();
         if (referenceTime.isBefore(now.minusHours(24)) || referenceTime.isAfter(now.plusHours(24))) {
@@ -129,6 +130,7 @@ public class VoiceRecordService {
             AccountContextService.AccountContext context = lockAndRecheck(
                     userId, prechecked.babyId()
             );
+            accountContextService.requireCareWrite(userId, context.babyId());
             VoiceInput voiceInput = voiceInputRepository.save(buildVoiceInput(
                     context, request.transcript()
             ));

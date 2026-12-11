@@ -1,5 +1,6 @@
 package com.select.domain.baby.service;
 
+import com.select.domain.baby.entity.BabyFeature;
 import com.select.domain.baby.exception.BabyNotFoundException;
 import com.select.domain.baby.exception.BabySelectionRequiredException;
 import com.select.domain.baby.repository.BabyAccessRepository;
@@ -12,7 +13,7 @@ import java.util.List;
 /**
  * JWT의 사용자 ID를 음성 기록 저장에 필요한 아기·구성원 ID로 변환한다.
  *
- * <p>권한 판정은 {@link BabyAccessRepository}에 위임해 육아 기록 API와 같은 규칙을 쓴다.
+ * <p>권한 판정은 {@link BabyAccessRepository}에 위임한다.
  * 요청에 {@code babyId}가 있으면 해당 아기의 구성원인지 검증한다.
  * 없으면 사용자가 접근할 수 있는 아기가 하나일 때만 자동으로 선택하고,
  * 여러 아기에 속한 경우 {@link BabySelectionRequiredException}을 던져
@@ -20,9 +21,6 @@ import java.util.List;
  */
 @Service
 public class AccountContextService {
-
-    static final String CARE_READ = "CARE_READ";
-    static final String CARE_WRITE = "CARE_WRITE";
 
     private final BabyAccessRepository babyAccessRepository;
     private final BabyRepository babyRepository;
@@ -36,11 +34,16 @@ public class AccountContextService {
     }
 
     public AccountContext resolveForRead(Long userId, Long babyId) {
-        return resolve(userId, babyId, CARE_READ, false);
+        return resolve(userId, babyId, BabyFeature.VOICE.readPermission(), false);
     }
 
     public AccountContext resolveForWrite(Long userId, Long babyId) {
-        return resolve(userId, babyId, CARE_WRITE, true);
+        return resolve(userId, babyId, BabyFeature.VOICE.writePermission(), true);
+    }
+
+    public void requireCareWrite(Long userId, Long babyId) {
+        babyAccessRepository.findMemberId(userId, babyId, BabyFeature.CARE.writePermission(), true)
+                .orElseThrow(() -> new AccessDeniedException("육아 기록 작성 권한이 없습니다."));
     }
 
     private AccountContext resolve(Long userId, Long babyId, String permission, boolean writing) {

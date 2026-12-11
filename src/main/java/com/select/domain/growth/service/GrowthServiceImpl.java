@@ -1,8 +1,8 @@
 package com.select.domain.growth.service;
 
 import com.select.domain.baby.entity.Baby;
-import com.select.domain.baby.entity.BabyMember;
-import com.select.domain.baby.repository.BabyMemberRepository;
+import com.select.domain.baby.entity.BabyFeature;
+import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.growth.dto.request.GrowthRecordCreateRequest;
 import com.select.domain.growth.dto.response.GrowthRecordCreateResponse;
@@ -15,28 +15,40 @@ import com.select.domain.growth.repository.GrowthRepository;
 import com.select.domain.growth.standard.GrowthStandardService;
 import com.select.global.exception.BusinessException;
 import com.select.global.exception.ErrorCode;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class GrowthServiceImpl implements GrowthService{
 
     private final GrowthRepository growthRepository;
-    private final BabyMemberRepository babyMemberRepository;
+    private final BabyAccessRepository babyAccess;
     private final BabyRepository babyRepository;
     private final GrowthStandardService growthStandardService;
+    private final TransactionTemplate transactions;
+
+    public GrowthServiceImpl(GrowthRepository growthRepository, BabyAccessRepository babyAccess,
+                             BabyRepository babyRepository, GrowthStandardService growthStandardService,
+                             PlatformTransactionManager transactionManager) {
+        this.growthRepository = growthRepository;
+        this.babyAccess = babyAccess;
+        this.babyRepository = babyRepository;
+        this.growthStandardService = growthStandardService;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
 
     @Override
     public GrowthRecordPage listGrowth(Long babyId, Long userId,
             LocalDate from, LocalDate to, Long cursor, int limit) {
-        babyMemberRepository.findByBabyIdAndUserId(babyId, userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.BABY_MEMBER_NOT_FOUND));
+        requireAccess(babyId, userId, false);
         if ((from != null && to != null && from.isAfter(to)) || limit < 1 || limit > 100 || (cursor != null && cursor < 1)) {
             throw new BusinessException(ErrorCode.REQUEST_ERROR);
         }
@@ -49,8 +61,7 @@ public class GrowthServiceImpl implements GrowthService{
 
     @Override
     public GrowthComparisonResponse compareGrowth(Long babyId, Long userId, Long growthRecordId) {
-        babyMemberRepository.findByBabyIdAndUserId(babyId, userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.BABY_MEMBER_NOT_FOUND));
+        requireAccess(babyId, userId, false);
         GrowthRecord current = growthRepository.findByIdAndBaby_Id(growthRecordId, babyId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.GROWTH_RECORD_NOT_FOUND));
         var standard = growthStandardService.assess(current.getBaby(), current);
@@ -68,18 +79,20 @@ public class GrowthServiceImpl implements GrowthService{
     }
 
     @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(propagation = Propagation.NEVER)
     public GrowthRecordCreateResponse createGrowth(
             Long babyId,
             Long userId,
             GrowthRecordCreateRequest request
     ) {
-        babyMemberRepository.findByBabyIdAndUserId(babyId, userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.BABY_MEMBER_NOT_FOUND));
+        requireAccess(babyId, userId, true);
+        return transactions.execute(status -> createWithLock(babyId, userId, request));
+    }
+
+    private GrowthRecordCreateResponse createWithLock(Long babyId, Long userId, GrowthRecordCreateRequest request) {
         Baby baby = babyRepository.findByIdForUpdate(babyId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BABY_MEMBER_NOT_FOUND));
-        BabyMember member = babyMemberRepository.findByBabyIdAndUserId(babyId, userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.BABY_MEMBER_NOT_FOUND));
+        Long memberId = requireAccess(babyId, userId, true);
         // 2. 키와 몸무게 둘중에 하나라도 입력했는지 확인
         if (request.heightCm() == null &&
                 request.weightKg() == null) {
@@ -100,7 +113,7 @@ public class GrowthServiceImpl implements GrowthService{
         // 5. 성장 기록 생성
         GrowthRecord growthRecord = new GrowthRecord(
                 baby,
-                member.getId(),
+                memberId,
                 request.heightCm(),
                 request.weightKg(),
                 request.measuredDate(),
@@ -123,4 +136,10 @@ public class GrowthServiceImpl implements GrowthService{
         );
     }
 
+    private Long requireAccess(Long babyId, Long userId, boolean writing) {
+        String permission = writing ? BabyFeature.GROWTH.writePermission() : BabyFeature.GROWTH.readPermission();
+        return babyAccess.findMemberId(userId, babyId, permission, writing)
+                .orElseThrow(() -> new BusinessException(babyAccess.isActiveMember(userId, babyId)
+                        ? ErrorCode.ACCESS_DENIED : ErrorCode.BABY_MEMBER_NOT_FOUND));
+    }
 }

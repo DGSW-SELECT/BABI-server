@@ -11,6 +11,15 @@ import java.util.Optional;
 
 public interface BabyMemberRepository extends JpaRepository<BabyMember, Long> {
 
+    @Query("""
+            select (count(m) > 0)
+            from BabyMember m
+            where m.babyId = :babyId and m.userId = :userId and m.removedAt is null
+              and m.role = com.select.domain.baby.entity.BabyRole.OWNER
+              and exists (select u.id from User u where u.id = m.userId and u.status = 'ACTIVE')
+            """)
+    boolean isActiveOwner(@Param("babyId") Long babyId, @Param("userId") Long userId);
+
     @Query("select (count(m) > 0) from BabyMember m where m.babyId = :babyId and m.userId = :userId and m.role = :role and m.removedAt is null")
     boolean existsByBabyIdAndUserIdAndRole(
             @Param("babyId") Long babyId,

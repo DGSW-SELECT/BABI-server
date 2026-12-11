@@ -1,8 +1,7 @@
 package com.select.domain.growth.service;
 
 import com.select.domain.baby.entity.Baby;
-import com.select.domain.baby.entity.BabyMember;
-import com.select.domain.baby.repository.BabyMemberRepository;
+import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.growth.dto.request.GrowthRecordCreateRequest;
 import com.select.domain.growth.dto.response.GrowthRecordCreateResponse;
@@ -19,6 +18,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -38,10 +39,13 @@ class GrowthServiceImplCreateTest {
     private GrowthRepository growthRepository;
 
     @Mock
-    private BabyMemberRepository babyMemberRepository;
+    private BabyAccessRepository babyAccess;
 
     @Mock
     private BabyRepository babyRepository;
+
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
     @InjectMocks
     private GrowthServiceImpl growthService;
@@ -50,7 +54,6 @@ class GrowthServiceImplCreateTest {
             Validation.buildDefaultValidatorFactory().getValidator();
 
     private GrowthRecordCreateRequest request;
-    private BabyMember member;
     private Baby baby;
 
     @BeforeEach
@@ -61,8 +64,8 @@ class GrowthServiceImplCreateTest {
                 new BigDecimal("9.25"),
                 "정기 성장 측정"
         );
-        member = mock(BabyMember.class);
         baby = mock(Baby.class);
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         lenient().when(babyRepository.findByIdForUpdate(anyLong())).thenReturn(Optional.of(baby));
     }
 
@@ -82,17 +85,13 @@ class GrowthServiceImplCreateTest {
                         "정기 성장 측정"
                 );
 
-        BabyMember member = mock(BabyMember.class);
         Baby baby = mock(Baby.class);
 
-        when(babyMemberRepository.findByBabyIdAndUserId(
-                babyId, userId
-        )).thenReturn(Optional.of(member));
+        when(babyAccess.findMemberId(userId, babyId, "GROWTH_WRITE", true)).thenReturn(Optional.of(100L));
 
         when(babyRepository.findByIdForUpdate(babyId))
                 .thenReturn(Optional.of(baby));
 
-        when(member.getId()).thenReturn(100L);
 
         GrowthRecord saved = mock(GrowthRecord.class);
 
@@ -137,9 +136,7 @@ class GrowthServiceImplCreateTest {
                 );
 
         // when & then
-        when(babyMemberRepository.findByBabyIdAndUserId(
-                babyId, userId
-        )).thenReturn(Optional.of(member));
+        when(babyAccess.findMemberId(userId, babyId, "GROWTH_WRITE", true)).thenReturn(Optional.of(100L));
 
         BusinessException exception = assertThrows(
                 BusinessException.class,
@@ -156,7 +153,7 @@ class GrowthServiceImplCreateTest {
     @Test
     void createGrowth_fail_whenUserIsNotBabyMember() {
         // given
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L))
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true))
                 .thenReturn(Optional.empty());
 
         // when & then
@@ -176,7 +173,7 @@ class GrowthServiceImplCreateTest {
     @Test
     void createGrowth_fail_whenBabyNotFound() {
         // given
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L)).thenReturn(Optional.of(member));
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true)).thenReturn(Optional.of(100L));
         when(babyRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.empty());
 
@@ -190,24 +187,24 @@ class GrowthServiceImplCreateTest {
     }
     @Test
     void createGrowth_rechecksMembershipAfterAcquiringBabyLock() {
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L))
-                .thenReturn(Optional.of(member), Optional.empty());
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true))
+                .thenReturn(Optional.of(100L), Optional.empty());
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> growthService.createGrowth(1L, 10L, request));
 
         assertEquals(ErrorCode.BABY_MEMBER_NOT_FOUND, exception.getErrorCode());
-        var order = inOrder(babyMemberRepository, babyRepository);
-        order.verify(babyMemberRepository).findByBabyIdAndUserId(1L, 10L);
+        var order = inOrder(babyAccess, babyRepository);
+        order.verify(babyAccess).findMemberId(10L, 1L, "GROWTH_WRITE", true);
         order.verify(babyRepository).findByIdForUpdate(1L);
-        order.verify(babyMemberRepository).findByBabyIdAndUserId(1L, 10L);
+        order.verify(babyAccess).findMemberId(10L, 1L, "GROWTH_WRITE", true);
         verify(growthRepository, never()).save(any());
     }
     @Test
     void createGrowth_fail_whenDuplicateDate() {
         // given
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L))
-                .thenReturn(Optional.of(member));
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true))
+                .thenReturn(Optional.of(100L));
 
         when(growthRepository.existsByBaby_IdAndMeasuredDate(
                 1L, request.measuredDate()
@@ -229,8 +226,8 @@ class GrowthServiceImplCreateTest {
     @Test
     void createGrowth_success_whenHeightOnly() {
         // given
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L))
-                .thenReturn(Optional.of(member));
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true))
+                .thenReturn(Optional.of(100L));
 
         when(babyRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.of(baby));
@@ -244,7 +241,7 @@ class GrowthServiceImplCreateTest {
 
         GrowthRecord saved = new GrowthRecord(
                 baby,
-                member.getId(),
+                100L,
                 new BigDecimal("85.50"),
                 null,
                 request.measuredDate(),
@@ -268,8 +265,8 @@ class GrowthServiceImplCreateTest {
     @Test
     void createGrowth_success_whenWeightOnly() {
         // given
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L))
-                .thenReturn(Optional.of(member));
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true))
+                .thenReturn(Optional.of(100L));
 
         when(babyRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.of(baby));
@@ -283,7 +280,7 @@ class GrowthServiceImplCreateTest {
 
         GrowthRecord saved = new GrowthRecord(
                 baby,
-                member.getId(),
+                100L,
                 null,
                 new BigDecimal("12.30"),
                 request.measuredDate(),
@@ -306,7 +303,7 @@ class GrowthServiceImplCreateTest {
     @Test
     void createGrowth_fail_whenMemberRemoved() {
         // given
-        when(babyMemberRepository.findByBabyIdAndUserId(1L, 10L))
+        when(babyAccess.findMemberId(10L, 1L, "GROWTH_WRITE", true))
                 .thenReturn(Optional.empty());
 
         GrowthRecordCreateRequest request = new GrowthRecordCreateRequest(
