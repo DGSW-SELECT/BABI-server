@@ -1,5 +1,6 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.baby.entity.BabyFeature;
 import com.select.domain.handover.dto.response.HandoverBriefingResponse;
 import com.select.domain.handover.entity.HandoverBriefing;
 import com.select.domain.handover.exception.HandoverBriefingNotFoundException;
@@ -93,13 +94,14 @@ public class HandoverBriefingService {
     }
 
     private void requireWriteAccess(Long userId, Long babyId) {
-        if (babyAccessRepository.findMemberId(userId, babyId, "CARE_WRITE", true).isEmpty()) {
+        if (babyAccessRepository.findMemberId(userId, babyId, BabyFeature.HANDOVER.writePermission(), true,
+                BabyFeature.CARE.readPermission()).isEmpty()) {
             throw new AccessDeniedException("브리핑 생성 권한이 없습니다.");
         }
     }
 
     private void requireReadAccess(Long userId, Long babyId) {
-        if (babyAccessRepository.findMemberId(userId, babyId, "CARE_READ", false).isEmpty()) {
+        if (babyAccessRepository.findMemberId(userId, babyId, BabyFeature.HANDOVER.readPermission(), false).isEmpty()) {
             throw new AccessDeniedException("브리핑 조회 권한이 없습니다.");
         }
     }

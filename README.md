@@ -135,6 +135,7 @@ Discord 연결은 최대 3초, 요청은 최대 5초로 제한합니다. Discord
 ## 일일 리포트 API
 
 공동육아 기록 등록·조회·권한과 OpenAI 리포트 생성 계약은 [공동육아 기록과 데일리 리포트](docs/api/shared-care-and-reports.md)를 참고합니다.
+보호자별 기능 권한 조회와 변경은 [보호자별 기능 권한](docs/api/baby-member-permissions.md)을 참고합니다.
 
 `POST /auth/login`에서 받은 `accessToken`을 `Authorization: Bearer <token>`으로 전달합니다.
 모든 리포트 API는 활성 계정이며 `active_baby_members`에 남아 있는 소유자 또는 `baby_permissions`가 부여된 멤버만 사용할 수 있습니다. 아기 생성자라도 멤버에서 제거되면 접근할 수 없습니다.
@@ -163,7 +164,7 @@ Discord 연결은 최대 3초, 요청은 최대 5초로 제한합니다. Discord
 - 저장된 기록도 `PATCH` API로 다시 수정할 수 있습니다.
 - 모든 음성 기록 API는 `Authorization: Bearer {accessToken}` 헤더가 필요합니다.
 - 요청자는 해당 아기의 활성 구성원이어야 하며, 아니면 `403 FORBIDDEN`을 반환합니다. 아기가 없으면 `404 NOT_FOUND`를 반환합니다.
-- 유료 STT 변환은 `CARE_WRITE` 권한이 필요하고, 사용자별 24시간 20회로 제한합니다. 한도는 변환 시도 기준이며, 제공자 오류나 빈 변환 결과도 횟수에 포함됩니다. VIEWER는 STT를 호출할 수 없습니다. Redis 제한 서비스를 사용할 수 없으면 외부 STT 호출을 중단하고 `503 STT_RATE_LIMITER_UNAVAILABLE`을 반환합니다.
+- 유료 STT 변환은 음성 기록 작성 권한이 필요하고, 사용자별 24시간 20회로 제한합니다. 음성 결과를 육아 기록으로 함께 저장하려면 육아 기록 작성 권한도 필요합니다. 한도는 변환 시도 기준이며, 제공자 오류나 빈 변환 결과도 횟수에 포함됩니다. VIEWER는 STT를 호출할 수 없습니다. Redis 제한 서비스를 사용할 수 없으면 외부 STT 호출을 중단하고 `503 STT_RATE_LIMITER_UNAVAILABLE`을 반환합니다.
 - STT 제공자는 기본적으로 OpenAI이며 `OPENAI_API_KEY`가 없으면 서버 시작에 실패합니다. 가짜 응답은 격리된 로컬 테스트에서만 `STT_PROVIDER=fake`로 명시해 사용하고, AWS 프로필에서는 가짜 제공자를 사용할 수 없습니다.
 - 음성 파일은 25MB 이하이며 `mp3`, `mp4`, `m4a`, `mpeg`, `mpga`, `wav`, `webm`, `ogg`, `flac`, `aac`를 지원합니다.
 - 저장 요청 예시:

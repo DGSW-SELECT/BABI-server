@@ -54,8 +54,8 @@ class HandoverBriefingServiceTest {
         rateLimiter = mock(HandoverBriefingRateLimiter.class);
         transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
-        when(access.findMemberId(1L, 2L, "CARE_WRITE", true)).thenReturn(Optional.of(10L));
-        when(access.findMemberId(1L, 2L, "CARE_READ", false)).thenReturn(Optional.of(10L));
+        when(access.findMemberId(1L, 2L, "HANDOVER_WRITE", true, "CARE_READ")).thenReturn(Optional.of(10L));
+        when(access.findMemberId(1L, 2L, "HANDOVER_READ", false)).thenReturn(Optional.of(10L));
         when(babies.findByIdForUpdate(2L)).thenReturn(Optional.of(mock(Baby.class)));
         service = new HandoverBriefingService(
                 briefings, records, generator, access, babies, rateLimiter, transactionManager);
@@ -109,7 +109,7 @@ class HandoverBriefingServiceTest {
     void rechecksWritePermissionAfterAiAndDoesNotSaveWhenMembershipWasRevoked() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         DailyReportFacts facts = facts(today);
-        when(access.findMemberId(1L, 2L, "CARE_WRITE", true))
+        when(access.findMemberId(1L, 2L, "HANDOVER_WRITE", true, "CARE_READ"))
                 .thenReturn(Optional.of(10L), Optional.empty());
         when(records.findToday(2L, today)).thenReturn(facts);
         when(generator.generate(facts)).thenReturn("생성된 브리핑");
