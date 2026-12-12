@@ -32,6 +32,8 @@ springdoc:
   packages-to-scan: com.select.domain
 
 babi:
+  account-purge:
+    enabled: ${BABI_ACCOUNT_PURGE_ENABLED:false}
   discord:
     webhook-config-enabled: ${BABI_DISCORD_WEBHOOK_CONFIG_ENABLED:false}
     webhook-config-directory: ${BABI_DISCORD_WEBHOOK_CONFIG_DIRECTORY:}

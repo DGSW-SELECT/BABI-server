@@ -26,7 +26,7 @@ public class BabyMember {
     @Column(name = "baby_id",nullable = false)
     private Long babyId;
 
-    @Column(name = "user_id",nullable = false)
+    @Column(name = "user_id")
     private Long userId;
 
     @Column(nullable = false, length = 30)

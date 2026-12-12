@@ -21,7 +21,8 @@ import java.util.Optional;
 @Repository
 public class CareRecordRepository {
     private static final String RECORDS = """
-            SELECT r.*, u.nickname AS author_nickname FROM (
+            SELECT r.*, CASE WHEN bm.removed_at IS NOT NULL AND bm.user_id IS NULL
+                             THEN '탈퇴한 사용자' ELSE u.nickname END AS author_nickname FROM (
                 SELECT 'FEEDING' AS record_type,id,baby_id,author_member_id,voice_input_id,occurred_at,
                        feeding_type,amount_ml,NULL AS sleep_end_at,NULL AS temperature_celsius,
                        NULL AS diaper_type,NULL AS cry_type,NULL AS confidence,note,created_at
