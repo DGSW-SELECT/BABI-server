@@ -61,7 +61,8 @@ def main():
         if len(sys.argv) == 3:
             root = Path(__file__).resolve().parents[1]
             # App validation requires this migration in addition to the team's base schema.
-            for name in ('baby-photos-migration.mysql.sql', 'profile-photo-migration.sql'):
+            for name in ('baby-photos-migration.mysql.sql', 'profile-photo-migration.sql',
+                         'account-withdrawal-retention.mysql.sql'):
                print('Applying migration:', name)
                run(*mysql, input=(root / 'docs/schema' / name).read_text(encoding='utf-8'))
             run(*mysql, input="CREATE TABLE isolation_guard (run_token CHAR(48) NOT NULL); INSERT INTO isolation_guard VALUES ('" + marker + "');")
@@ -74,17 +75,18 @@ def main():
             env = {k: v for k, v in os.environ.items() if not (k.startswith('SPRING_') or k.startswith('BABI_ISOLATED_MYSQL_') or k in {'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'JAVA_OPTS', 'GRADLE_OPTS', 'BABI_REDIS_TEST_PORT', 'MYSQL_PASSWORD', 'MYSQL_ROOT_PASSWORD', 'JWT_SECRET', 'EMAIL_VERIFICATION_SECRET', 'MAIL_USERNAME', 'MAIL_PASSWORD'})}
             env.update(BABI_ISOLATED_MYSQL_TEST='enabled', BABI_ISOLATED_MYSQL_PORT=port,
                        BABI_ISOLATED_MYSQL_PASSWORD=user_password, BABI_ISOLATED_MYSQL_MARKER=marker)
-            run('./gradlew', '--no-daemon', 'test', '--rerun-tasks', '--tests',
+            test_classes = (
                 'com.select.domain.baby.service.BabyInvitationMySqlIntegrationTest',
-                '--tests', 'com.select.domain.care.CareRecordMySqlIntegrationTest',
-                '--tests', 'com.select.domain.report.DailyReportGenerationMySqlIntegrationTest',
-                '--tests', 'com.select.domain.handover.HandoverMemoMySqlIntegrationTest',
+                'com.select.domain.care.CareRecordMySqlIntegrationTest',
+                'com.select.domain.report.DailyReportGenerationMySqlIntegrationTest',
+                'com.select.domain.handover.HandoverMemoMySqlIntegrationTest',
+                'com.select.domain.user.service.AccountPurgeMySqlIntegrationTest',
+            )
+            run('./gradlew', '--no-daemon', 'test', '--rerun-tasks',
+                *(arg for test_class in test_classes for arg in ('--tests', test_class)),
                 cwd=Path(__file__).resolve().parents[1], env=env)
             results = Path(__file__).resolve().parents[1] / 'build/test-results/test'
-            for test_class in ['com.select.domain.baby.service.BabyInvitationMySqlIntegrationTest',
-                               'com.select.domain.care.CareRecordMySqlIntegrationTest',
-                               'com.select.domain.report.DailyReportGenerationMySqlIntegrationTest',
-                               'com.select.domain.handover.HandoverMemoMySqlIntegrationTest']:
+            for test_class in test_classes:
                 suite = ET.parse(results / ('TEST-' + test_class + '.xml')).getroot()
                 if int(suite.get('tests', '0')) == 0 or any(int(suite.get(key, '0')) for key in ['skipped', 'errors', 'failures']):
                     raise RuntimeError('Isolated MySQL suite did not run cleanly: ' + test_class)
