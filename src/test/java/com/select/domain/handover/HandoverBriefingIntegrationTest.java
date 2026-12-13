@@ -19,6 +19,8 @@ import com.select.global.security.jwt.JwtProvider;
 import com.select.global.security.jwt.TokenRevocationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -61,6 +63,8 @@ import static org.mockito.Mockito.when;
 class HandoverBriefingIntegrationTest {
 
     private static final String FEEDING_QUESTION = "{\"question\":\"오늘 수유량은 얼마야?\"}";
+    private static final String FEEDING_COUNT_QUESTION = "{\"question\":\"오늘 총 몇 번 수유했어?\"}";
+    private static final String OVERVIEW_QUESTION = "{\"question\":\"하루 기록을 정리해 주세요\"}";
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
 
     @LocalServerPort private int port;
@@ -201,30 +205,72 @@ class HandoverBriefingIntegrationTest {
     @Test
     void viewerCanAskAboutOnlyThisBabysTodayRecordsWithoutAnExistingBriefing() throws Exception {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
-        LocalDateTime start = today.atStartOfDay();
-        Long otherBabyId = babies.createBaby(
-                new BabyCreateRequest("다른 아기", today.minusMonths(6)), outsiderId).babyId();
-        insertFeeding(babyId, start.minusSeconds(1), 300);
-        insertFeeding(babyId, start, 120);
-        insertFeeding(babyId, start.plusDays(1), 260);
-        insertFeeding(otherBabyId, start, 220);
+        insertFeedingsAcrossBabiesAndDates(today);
         jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
                 babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
         jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
                 babyId, readerMemberId, "HANDOVER_READ");
-        doAnswer(invocation -> {
-            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            return "오늘 수유 기록은 1회입니다.";
-        }).when(generator).answer(any(), anyString());
 
-        var response = ask(readerId, "{\"question\":\"오늘 총 몇 번 수유했어?\"}");
+        var response = ask(readerId, FEEDING_COUNT_QUESTION);
 
         assertStatus(200, response);
         var data = mapper.readTree(response.body()).path("data");
         assertEquals("오늘 수유 기록은 1회입니다.", data.path("answer").asString());
         assertEquals(today.toString(), data.path("recordDate").asString());
+        verifyNoInteractions(generator);
+        verify(rateLimiter).checkQuestion(babyId, readerId);
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void multipleMetricsUseOnlyThePartOfSleepThatOverlapsTodayWithoutAi() throws Exception {
+        LocalDateTime midnight = LocalDate.now(SEOUL_ZONE).atStartOfDay();
+        jdbc.update("INSERT INTO sleep_records(baby_id,sleep_start_at,sleep_end_at) VALUES (?,?,?)",
+                babyId, Timestamp.valueOf(midnight.minusMinutes(30)), Timestamp.valueOf(midnight.plusMinutes(75)));
+        jdbc.update("INSERT INTO temperature_records(baby_id,temperature_celsius,measured_at) VALUES (?,36.6,?)",
+                babyId, Timestamp.valueOf(midnight.plusHours(2)));
+
+        var response = ask(ownerId, "{\"question\":\"오늘 수면 시간과 평균 체온 알려줘\"}");
+
+        assertStatus(200, response);
+        assertEquals("오늘 완료된 수면 1회의 합계는 1시간 15분입니다. 오늘 평균 체온은 36.6°C입니다.",
+                mapper.readTree(response.body()).path("data").path("answer").asString());
+        verify(rateLimiter).checkQuestion(babyId, ownerId);
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void feedingCountReportsMissingFeedingsWhenOtherRecordsExistWithoutCallingAi() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO temperature_records(baby_id,temperature_celsius,measured_at) VALUES (?,36.5,?)",
+                babyId, Timestamp.valueOf(today.atTime(8, 0)));
+
+        var response = ask(ownerId, FEEDING_COUNT_QUESTION);
+
+        assertStatus(200, response);
+        assertEquals("오늘 수유 기록이 없습니다.", mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            하루 기록을 정리해 주세요 | 오늘 기록의 항목별 요약
+            오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 수유 기록 횟수, 오늘 기록의 항목별 요약
+            """)
+    void overviewUsesOnlyTodaysFactsOutsideATransaction(String question, String focus) throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeedingsAcrossBabiesAndDates(today);
+        doAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return "오늘 수유량은 총 120ml입니다.";
+        }).when(generator).answer(any(), anyString());
+
+        var response = ask(readerId, mapper.writeValueAsString(Map.of("question", question)));
+
+        assertStatus(200, response);
+        assertEquals("오늘 수유량은 총 120ml입니다.", mapper.readTree(response.body()).path("data").path("answer").asString());
         ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
-        verify(generator).answer(facts.capture(), eq("수유 기록 횟수"));
+        verify(generator).answer(facts.capture(), eq(focus));
         assertEquals(1L, facts.getValue().feedingCount());
         assertEquals(120L, facts.getValue().totalFeedingMl());
         assertEquals(today, facts.getValue().date());
@@ -251,6 +297,22 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
+    void revokingReadAccessAfterTheInitialCheckPreventsReturningADirectAnswer() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        doAnswer(invocation -> {
+            jdbc.update("UPDATE baby_members SET removed_at=CURRENT_TIMESTAMP WHERE id=?", readerMemberId);
+            return null;
+        }).when(rateLimiter).checkQuestion(babyId, readerId);
+
+        var response = ask(readerId, FEEDING_COUNT_QUESTION);
+
+        assertStatus(403, response);
+        assertFalse(response.body().contains("오늘 수유 기록은 1회입니다."));
+        verify(rateLimiter).checkQuestion(babyId, readerId);
+        verifyNoInteractions(generator);
+    }
+
+    @Test
     void revokingReadAccessWhileAiIsWorkingDoesNotReturnTheAnswer() throws Exception {
         insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
         doAnswer(invocation -> {
@@ -258,10 +320,11 @@ class HandoverBriefingIntegrationTest {
             return "권한 해제 후 응답";
         }).when(generator).answer(any(), anyString());
 
-        var response = ask(readerId, FEEDING_QUESTION);
+        var response = ask(readerId, OVERVIEW_QUESTION);
 
         assertStatus(403, response);
         assertFalse(response.body().contains("권한 해제 후 응답"));
+        verify(generator).answer(any(), eq("오늘 기록의 항목별 요약"));
     }
 
     @Test
@@ -305,7 +368,7 @@ class HandoverBriefingIntegrationTest {
 
         insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
         when(generator.answer(any(), anyString())).thenThrow(new HandoverBriefingGenerationException());
-        var failure = ask(ownerId, FEEDING_QUESTION);
+        var failure = ask(ownerId, OVERVIEW_QUESTION);
         assertStatus(503, failure);
         assertEquals("HANDOVER_QUESTION_UNAVAILABLE", mapper.readTree(failure.body()).path("error").path("code").asString());
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
@@ -343,6 +406,16 @@ class HandoverBriefingIntegrationTest {
         jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
                 babyId, memberId, permission);
         return memberId;
+    }
+
+    private void insertFeedingsAcrossBabiesAndDates(LocalDate today) {
+        LocalDateTime start = today.atStartOfDay();
+        Long otherBabyId = babies.createBaby(
+                new BabyCreateRequest("다른 아기", today.minusMonths(6)), outsiderId).babyId();
+        insertFeeding(babyId, start.minusSeconds(1), 300);
+        insertFeeding(babyId, start, 120);
+        insertFeeding(babyId, start.plusDays(1), 260);
+        insertFeeding(otherBabyId, start, 220);
     }
 
     private void insertFeeding(Long targetBabyId, LocalDateTime occurredAt, int amountMl) {

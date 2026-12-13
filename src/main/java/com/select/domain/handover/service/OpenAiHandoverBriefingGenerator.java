@@ -2,10 +2,13 @@ package com.select.domain.handover.service;
 
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.report.dto.response.DailyReportFacts;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -13,9 +16,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Map;
 
+@Slf4j
 @Component
 @Profile("!handover-fake")
 public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerator {
@@ -72,22 +77,26 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
 
     @Override
     public String generate(DailyReportFacts facts) {
-        String summary = requestText(INSTRUCTIONS, facts, 1200, 8000);
+        String summary = requestText("briefing", INSTRUCTIONS, facts, 1200, 8000);
         if (!hasFinalOneLineSummary(summary)) {
-            throw unavailable();
+            throw unavailable("briefing", "summary_format");
         }
         return summary;
     }
 
     @Override
     public String answer(DailyReportFacts facts, String questionFocus) {
-        return requestText(QUESTION_INSTRUCTIONS + "질문 항목: " + questionFocus, facts, 800, 2000);
+        return requestText("question", QUESTION_INSTRUCTIONS + "질문 항목: " + questionFocus, facts, 800, 2000);
     }
 
-    private String requestText(String instructions, DailyReportFacts facts, int maxTokens, int maxLength) {
-        if (apiKey.isBlank() || model.isBlank()) {
-            throw unavailable();
+    private String requestText(String operation, String instructions, DailyReportFacts facts, int maxTokens, int maxLength) {
+        if (apiKey.isBlank()) {
+            throw unavailable(operation, "missing_api_key");
         }
+        if (model.isBlank()) {
+            throw unavailable(operation, "missing_model");
+        }
+        HttpResponse<String> response;
         try {
             Map<String, Object> body = Map.of(
                     "model", model,
@@ -103,36 +112,81 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                     .build();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                throw unavailable();
-            }
-            return extractText(response.body(), maxLength);
+            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (HttpTimeoutException exception) {
+            throw unavailable(operation, "timeout");
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw unavailable();
-        } catch (IOException | RuntimeException exception) {
-            throw unavailable();
+            throw unavailable(operation, "interrupted");
+        } catch (IOException exception) {
+            throw unavailable(operation, "transport");
+        } catch (RuntimeException exception) {
+            throw unavailable(operation, "request_error");
         }
+        if (response.statusCode() != 200) {
+            log.warn("handover_ai operation={} stage=openai reason={} httpStatus={}",
+                    operation, httpFailureReason(response), response.statusCode());
+            throw new HandoverBriefingGenerationException();
+        }
+        return extractText(operation, response.body(), maxLength);
     }
 
-    private String extractText(String responseBody, int maxLength) {
-        var response = mapper.readTree(responseBody);
-        if (!"completed".equals(response.path("status").asString())) {
-            throw unavailable();
+    private String httpFailureReason(HttpResponse<String> response) {
+        if (response.statusCode() == 429) {
+            try {
+                JsonNode body = mapper.readTree(response.body());
+                if (body == null) {
+                    return "http_error";
+                }
+                JsonNode code = body.path("error").path("code");
+                if (!code.isString()) {
+                    return "http_error";
+                }
+                return switch (code.asString()) {
+                    case "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded",
+                         "project_spend_limit_exceeded", "api_key_spend_limit_exceeded",
+                         "organization_usage_limit_exceeded" -> "insufficient_quota";
+                    case "rate_limit_exceeded", "slow_down" -> "rate_limit_exceeded";
+                    default -> "http_error";
+                };
+            } catch (JacksonException ignored) {
+                // 일부 프록시는 JSON 대신 자체 오류 페이지를 반환한다.
+            }
+        }
+        return "http_error";
+    }
+
+    private String extractText(String operation, String responseBody, int maxLength) {
+        JsonNode response;
+        try {
+            response = mapper.readTree(responseBody);
+        } catch (JacksonException exception) {
+            throw unavailable(operation, "invalid_response");
+        }
+        if (response == null) {
+            throw unavailable(operation, "invalid_response");
+        }
+        String status = response.path("status").asString("");
+        if ("incomplete".equals(status)) {
+            String reason = "max_output_tokens".equals(response.path("incomplete_details").path("reason").asString(""))
+                    ? "output_token_limit" : "incomplete_response";
+            throw unavailable(operation, reason);
+        }
+        if (!"completed".equals(status)) {
+            throw unavailable(operation, "invalid_response");
         }
         StringBuilder summary = new StringBuilder();
         for (var output : response.path("output")) {
-            if (!"message".equals(output.path("type").asString())) {
+            if (!"message".equals(output.path("type").asString(""))) {
                 continue;
             }
             for (var content : output.path("content")) {
-                if ("refusal".equals(content.path("type").asString())) {
-                    throw unavailable();
+                if ("refusal".equals(content.path("type").asString(""))) {
+                    throw unavailable(operation, "refusal");
                 }
-                if ("output_text".equals(content.path("type").asString())) {
+                if ("output_text".equals(content.path("type").asString(""))) {
                     if (!content.path("text").isString()) {
-                        throw unavailable();
+                        throw unavailable(operation, "invalid_response");
                     }
                     if (!summary.isEmpty()) {
                         summary.append('\n');
@@ -142,8 +196,11 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
             }
         }
         String text = summary.toString().strip();
-        if (text.isBlank() || text.length() > maxLength) {
-            throw unavailable();
+        if (text.isBlank()) {
+            throw unavailable(operation, "empty_response");
+        }
+        if (text.length() > maxLength) {
+            throw unavailable(operation, "output_length_limit");
         }
         return text;
     }
@@ -155,7 +212,8 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
                 && !lastLine.substring(FINAL_SUMMARY_PREFIX.length()).isBlank();
     }
 
-    private HandoverBriefingGenerationException unavailable() {
+    private HandoverBriefingGenerationException unavailable(String operation, String reason) {
+        log.warn("handover_ai operation={} stage=openai reason={}", operation, reason);
         return new HandoverBriefingGenerationException();
     }
 }

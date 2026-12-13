@@ -2,12 +2,14 @@ package com.select.domain.handover.service;
 
 import java.text.Normalizer;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
-/** Maps a complete question to public, server-authored topics before calling the AI provider. */
+/** 질문의 모든 항목을 서버가 지원하는 주제로 분류한다. */
 public final class HandoverQuestionFocus {
 
     private static final Pattern CONTEXT = Pattern.compile("(?:^|(?<= )|(?<=[은는이가을를]))"
@@ -31,7 +33,7 @@ public final class HandoverQuestionFocus {
     private static final String DURATION = "(?:총)?(?:시간|몇시간|몇분|얼마나)";
     private static final String EAT = "(?:먹었|먹였|먹)";
 
-    private enum Focus {
+    enum Focus {
         OVERVIEW("오늘 기록의 항목별 요약", "(?:전체|하루|육아|돌봄|인수인계|오늘)?(?:기록|요약|브리핑)|하루"),
         FEEDING_COUNT("수유 기록 횟수", metricQuestion(FEED, COUNT, "(?:했|" + EAT + ")")
                 + "|" + COUNT + EAT),
@@ -72,12 +74,20 @@ public final class HandoverQuestionFocus {
     }
 
     public static Optional<String> from(String question) {
+        return topicsFrom(question).map(HandoverQuestionFocus::describe);
+    }
+
+    static String describe(List<Focus> topics) {
+        return topics.stream().map(focus -> focus.label).collect(Collectors.joining(", "));
+    }
+
+    static Optional<List<Focus>> topicsFrom(String question) {
         if (question == null || question.length() > 300 || question.isBlank()) {
             return Optional.empty();
         }
         String text = Normalizer.normalize(question, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         text = SPACES.matcher(text).replaceAll(" ");
-        Set<String> topics = new LinkedHashSet<>();
+        Set<Focus> topics = new LinkedHashSet<>();
         for (String clause : JOIN.split(text, -1)) {
             String subject = PUNCTUATION.matcher(clause.strip()).replaceFirst("");
             subject = CONTEXT.matcher(subject).replaceAll("").replace(" ", "");
@@ -88,9 +98,9 @@ public final class HandoverQuestionFocus {
             if (focus.isEmpty()) {
                 return Optional.empty();
             }
-            topics.add(focus.get().label);
+            topics.add(focus.get());
         }
-        return Optional.of(String.join(", ", topics));
+        return Optional.of(List.copyOf(topics));
     }
 
     private static Optional<Focus> match(String subject) {

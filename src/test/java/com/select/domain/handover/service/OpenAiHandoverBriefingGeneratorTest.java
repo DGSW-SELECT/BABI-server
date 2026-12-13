@@ -1,5 +1,9 @@
 package com.select.domain.handover.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.sun.net.httpserver.HttpServer;
@@ -7,7 +11,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -23,6 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,11 +44,15 @@ class OpenAiHandoverBriefingGeneratorTest {
             ]}
             """);
     private final AtomicInteger calls = new AtomicInteger();
+    private final Logger logger = (Logger) LoggerFactory.getLogger(OpenAiHandoverBriefingGenerator.class);
+    private final ListAppender<ILoggingEvent> diagnostics = new ListAppender<>();
     private HttpServer server;
     private int responseStatus = 200;
 
     @BeforeEach
     void startServer() throws Exception {
+        diagnostics.start();
+        logger.addAppender(diagnostics);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/responses", exchange -> {
             calls.incrementAndGet();
@@ -58,6 +69,8 @@ class OpenAiHandoverBriefingGeneratorTest {
 
     @AfterEach
     void stopServer() {
+        logger.detachAppender(diagnostics);
+        diagnostics.stop();
         server.stop(0);
     }
 
@@ -110,6 +123,7 @@ class OpenAiHandoverBriefingGeneratorTest {
         setCompletedText("가".repeat(2001));
         assertThrows(HandoverBriefingGenerationException.class,
                 () -> generator("test-api-key").answer(facts(), "수면 시간"));
+        assertDiagnostic("question", "output_length_limit");
     }
 
     @Test
@@ -125,6 +139,57 @@ class OpenAiHandoverBriefingGeneratorTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+            "401, unknown, http_error",
+            "403, unknown, http_error",
+            "404, unknown, http_error",
+            "429, insufficient_quota, insufficient_quota",
+            "429, project_spend_limit_exceeded, insufficient_quota",
+            "429, rate_limit_exceeded, rate_limit_exceeded",
+            "429, slow_down, rate_limit_exceeded",
+            "429, private-provider-code, http_error",
+            "502, unknown, http_error"
+    })
+    void questionHttpErrorsLogOnlyKnownReasonsAndStatus(int status, String code, String reason) {
+        responseStatus = status;
+        responseBody.set(mapper.writeValueAsString(Map.of("error", Map.of("code", code, "message", "private-details"))));
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "private-question"));
+        assertDiagnostic("question", reason + " httpStatus=" + status);
+        assertEquals(1, calls.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "private-error-page", "{\"error\":{\"code\":{\"private\":true}}}"})
+    void unrecognizedRateLimitResponsesRemainGeneric(String payload) {
+        responseStatus = 429;
+        responseBody.set(payload);
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "private-question"));
+        assertDiagnostic("question", "http_error httpStatus=429");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "{\"status\":{},\"output\":[]}",
+            "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":{}}]}]}"})
+    void malformedSuccessfulResponsesLogOnlyInvalidResponse(String payload) {
+        responseBody.set(payload);
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "private-question"));
+        assertDiagnostic("question", "invalid_response");
+    }
+
+    @Test
+    void incompleteQuestionWithTokenLimitLogsSafeReason() {
+        responseBody.set("""
+                {"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}
+                """);
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "private-question"));
+        assertDiagnostic("question", "output_token_limit");
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {401, 429, 500})
     void providerErrorsAreGenericAndNotRetried(int status) {
         responseStatus = status;
@@ -135,6 +200,7 @@ class OpenAiHandoverBriefingGeneratorTest {
 
         assertFalse(exception.getMessage().contains("provider-secret-details"));
         assertEquals(1, calls.get());
+        assertDiagnostic("briefing", "http_error httpStatus=" + status);
     }
 
     @ParameterizedTest
@@ -180,6 +246,14 @@ class OpenAiHandoverBriefingGeneratorTest {
                         "content", List.of(Map.of("type", "output_text", "text", output))
                 ))
         )));
+    }
+
+    private void assertDiagnostic(String operation, String reason) {
+        assertEquals(1, diagnostics.list.size());
+        var event = diagnostics.list.getFirst();
+        assertEquals(Level.WARN, event.getLevel());
+        assertEquals("handover_ai operation=" + operation + " stage=openai reason=" + reason, event.getFormattedMessage());
+        assertNull(event.getThrowableProxy());
     }
 
     private OpenAiHandoverBriefingGenerator generator(String apiKey) {

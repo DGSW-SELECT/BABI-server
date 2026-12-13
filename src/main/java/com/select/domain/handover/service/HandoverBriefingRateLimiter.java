@@ -4,12 +4,15 @@ import com.select.domain.handover.exception.HandoverBriefingRateLimitedException
 import com.select.domain.handover.exception.HandoverBriefingUnavailableException;
 import com.select.global.exception.BusinessException;
 import com.select.global.exception.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
+@Slf4j
 @Component
 public class HandoverBriefingRateLimiter {
 
@@ -32,11 +35,7 @@ public class HandoverBriefingRateLimiter {
     }
 
     public void checkQuestion(Long babyId, Long userId) {
-        try {
-            reserve("handover:question:cooldown:" + babyId + ":" + userId, ErrorCode.HANDOVER_QUESTION_RATE_LIMITED);
-        } catch (HandoverBriefingUnavailableException exception) {
-            throw new BusinessException(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE);
-        }
+        reserve("handover:question:cooldown:" + babyId + ":" + userId, ErrorCode.HANDOVER_QUESTION_RATE_LIMITED);
     }
 
     private void reserve(String key, ErrorCode rateLimitError) {
@@ -48,14 +47,23 @@ public class HandoverBriefingRateLimiter {
                     Duration.ofSeconds(cooldownSeconds)
             );
         } catch (RuntimeException exception) {
-            throw new HandoverBriefingUnavailableException(exception);
+            String reason = exception instanceof RedisConnectionFailureException ? "connection_failed" : "command_failed";
+            throw unavailable(rateLimitError, reason, exception);
         }
         if (accepted == null) {
-            throw new HandoverBriefingUnavailableException(
+            throw unavailable(rateLimitError, "missing_result",
                     new IllegalStateException("Briefing rate limit result unavailable"));
         }
         if (!accepted) {
             throw new HandoverBriefingRateLimitedException(cooldownSeconds, rateLimitError);
         }
+    }
+
+    private RuntimeException unavailable(ErrorCode rateLimitError, String reason, RuntimeException cause) {
+        if (rateLimitError == ErrorCode.HANDOVER_QUESTION_RATE_LIMITED) {
+            log.warn("handover_ai operation=question stage=redis reason={}", reason);
+            return new BusinessException(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE);
+        }
+        return new HandoverBriefingUnavailableException(cause);
     }
 }

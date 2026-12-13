@@ -8,6 +8,7 @@ import com.select.domain.handover.exception.HandoverBriefingNotFoundException;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.handover.exception.NoDailyCareRecordException;
 import com.select.domain.handover.repository.HandoverBriefingRepository;
+import com.select.domain.handover.service.HandoverQuestionFocus.Focus;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.report.dto.response.DailyReportFacts;
@@ -23,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 
 @Service
 public class HandoverBriefingService {
@@ -99,7 +101,7 @@ public class HandoverBriefingService {
     @Transactional(propagation = Propagation.NEVER)
     public HandoverQuestionResponse answerQuestion(Long userId, Long babyId, String question) {
         requireQuestionAccess(userId, babyId);
-        String focus = HandoverQuestionFocus.from(question)
+        List<Focus> topics = HandoverQuestionFocus.topicsFrom(question)
                 .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
         rateLimiter.checkQuestion(babyId, userId);
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
@@ -108,15 +110,20 @@ public class HandoverBriefingService {
             throw new NoDailyCareRecordException();
         }
 
-        String answer;
+        String answer = topics.contains(Focus.OVERVIEW)
+                ? answerOverview(facts, topics)
+                : HandoverRecordAnswer.format(topics, facts);
+        // 통계 조회나 요약 생성 중에 보호자 권한이 철회될 수 있다.
+        requireQuestionAccess(userId, babyId);
+        return new HandoverQuestionResponse(recordDate, answer);
+    }
+
+    private String answerOverview(DailyReportFacts facts, List<Focus> topics) {
         try {
-            answer = handoverBriefingGenerator.answer(facts, focus);
+            return handoverBriefingGenerator.answer(facts, HandoverQuestionFocus.describe(topics));
         } catch (HandoverBriefingGenerationException exception) {
             throw new BusinessException(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE);
         }
-        // 외부 응답을 기다리는 동안 조회 권한이 철회될 수 있습니다.
-        requireQuestionAccess(userId, babyId);
-        return new HandoverQuestionResponse(recordDate, answer);
     }
 
     private void requireQuestionAccess(Long userId, Long babyId) {
