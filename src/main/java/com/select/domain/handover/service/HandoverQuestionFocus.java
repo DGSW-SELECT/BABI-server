@@ -1,0 +1,87 @@
+package com.select.domain.handover.service;
+
+import java.text.Normalizer;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** Maps a complete question to public, server-authored topics before calling the AI provider. */
+public final class HandoverQuestionFocus {
+
+    private static final Pattern CONTEXT = Pattern.compile("^(?:혹시|오늘(?:은|의)?|(?:우리)?(?:아기|아이)(?:는|가|의)?)++");
+    private static final Pattern REQUEST = Pattern.compile("(?:좀)?(?:알려|보여|말해|정리해|요약해)(?:주세요|주실래요|줘요|줘|줄래요?)$");
+    private static final Pattern ENDING = Pattern.compile("(?:이었나요|이었어요|이었어|였나요|였어요|였어|인가요|인지|이에요|예요|이야|어땠나요|어땠어|어때요|어때|되나요|돼요|돼|는지|나요|어요|죠|니|어|야|요)$");
+    private static final Pattern PARTICLE = Pattern.compile("(?:은|는|을|를|이|가)$");
+    private static final Pattern JOIN = Pattern.compile("그리고|이랑|[과와랑,·/]|하고");
+    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
+    private static final Pattern PUNCTUATION = Pattern.compile("[?!.~]+$");
+
+    private static final String FEED = "(?:수유|분유|우유|젖|밥)(?:은|는|을|를|의|가|이)?";
+    private static final String SLEEP = "(?:수면|잠)(?:은|는|을|를|의|가|이)?";
+    private static final String TEMP = "(?:체온|온도)(?:은|는|의|가|이)?";
+    private static final String COUNT = "(?:총)?(?:횟수|몇번|몇회)";
+    private static final String AMOUNT = "(?:얼마나|얼마|몇ml|몇밀리리터)";
+    private static final String DURATION = "(?:총)?(?:시간|몇시간|몇분|얼마나)";
+
+    private enum Focus {
+        OVERVIEW("오늘 기록의 항목별 요약", "(?:전체|하루|육아|돌봄|인수인계|오늘)?(?:기록|요약|브리핑)|하루"),
+        FEEDING_COUNT("수유 기록 횟수", FEED + COUNT + "(?:했|먹었|먹였)?|" + COUNT + "(?:먹었|먹였)"),
+        FEEDING_MEASURED("수유량을 측정한 건수", "수유[량양]을?(?:기록|측정)한(?:건수|횟수)|(?:측정한|측정된)수유(?:횟수|건수)"),
+        FEEDING_TOTAL("측정한 전체 수유량 합계와 측정 건수", "(?:총)?" + FEED + "(?:총)?(?:량|양)(?:은|이)?(?:" + AMOUNT + ")?|(?:" + FEED + ")?" + AMOUNT + "(?:먹었|먹였)"),
+        FEEDING("전체 수유 횟수 및 측정한 수유량 합계", FEED + "(?:기록)?"),
+        SLEEP_COUNT("완료된 수면 횟수와 진행 중인 수면 횟수", SLEEP + COUNT + "(?:잤)?|" + COUNT + "잤"),
+        SLEEP_ONGOING("진행 중인 수면 기록 유무", "(?:지금|현재)?(?:" + SLEEP + ")?(?:자는중|자고있|진행중|수면중)"),
+        SLEEP_DURATION("완료된 수면 시간 합계", "(?:총)?" + SLEEP + DURATION + "(?:잤|은?얼마나)?|" + DURATION + "잤"),
+        SLEEPING("전체 수면 기록 횟수와 완료된 수면 시간 합계", SLEEP + "(?:기록)?"),
+        TEMP_AVERAGE("기록된 체온의 평균", "(?:평균" + TEMP + "|" + TEMP + "평균)(?:은|이)?(?:몇도|얼마)?"),
+        TEMP_MAX("기록된 체온의 최댓값", "(?:(?:최고|최대|가장높은)" + TEMP + "|" + TEMP + "(?:최고|최대|최댓값))(?:은|이)?(?:몇도|얼마)?"),
+        TEMP_MIN("기록된 체온의 최솟값", "(?:(?:최저|최소|가장낮은)" + TEMP + "|" + TEMP + "(?:최저|최소|최솟값))(?:은|이)?(?:몇도|얼마)?"),
+        TEMPERATURE("체온 측정 횟수와 평균·최저·최고 체온", TEMP + "(?:기록|몇도)?"),
+        DIAPERS("기저귀 교체 기록 횟수", "기저귀(?:는|를|교체)?(?:" + COUNT + "(?:갈았|교체했)?|기록)?"),
+        CRYING("울음 기록 횟수", "(?:울음(?:은|이)?(?:" + COUNT + "(?:있었)?|기록)?|" + COUNT + "울었)");
+
+        private final String label;
+        private final Pattern wording;
+
+        Focus(String label, String wording) {
+            this.label = label;
+            this.wording = Pattern.compile(wording);
+        }
+    }
+
+    private HandoverQuestionFocus() {
+    }
+
+    public static Optional<String> from(String question) {
+        if (question == null || question.length() > 300 || question.isBlank()) {
+            return Optional.empty();
+        }
+        String text = Normalizer.normalize(question, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        text = SPACES.matcher(text).replaceAll("");
+        Set<String> topics = new LinkedHashSet<>();
+        for (String clause : JOIN.split(text, -1)) {
+            String subject = PUNCTUATION.matcher(clause).replaceFirst("");
+            subject = CONTEXT.matcher(subject).replaceFirst("");
+            subject = REQUEST.matcher(subject).replaceFirst("");
+            subject = ENDING.matcher(subject).replaceFirst("");
+            subject = PARTICLE.matcher(subject).replaceFirst("");
+            Optional<Focus> focus = match(subject);
+            if (focus.isEmpty()) {
+                return Optional.empty();
+            }
+            topics.add(focus.get().label);
+        }
+        return Optional.of(String.join(", ", topics));
+    }
+
+    private static Optional<Focus> match(String subject) {
+        for (Focus focus : Focus.values()) {
+            if (focus.wording.matcher(subject).matches()) {
+                return Optional.of(focus);
+            }
+        }
+        return Optional.empty();
+    }
+}

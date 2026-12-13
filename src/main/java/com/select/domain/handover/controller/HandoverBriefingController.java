@@ -1,14 +1,19 @@
 package com.select.domain.handover.controller;
 
+import com.select.domain.handover.dto.request.HandoverQuestionRequest;
 import com.select.domain.handover.dto.response.HandoverBriefingResponse;
+import com.select.domain.handover.dto.response.HandoverQuestionResponse;
 import com.select.domain.handover.service.HandoverBriefingService;
 import com.select.global.response.ApiResponse;
-import org.springframework.web.bind.annotation.PathVariable;
+import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.bind.annotation.RequestAttribute;
 
 @RestController
 @RequestMapping("/babi/api/babies/{babyId}/handover-briefings")
@@ -29,6 +34,18 @@ public class HandoverBriefingController {
                 handoverBriefingService.createBriefing(Long.valueOf(userId), babyId);
 
         return new ApiResponse<>(true, "인수인계 브리핑이 생성되었습니다.", response);
+    }
+
+    @PostMapping("/questions")
+    @Operation(summary = "인수인계 AI 질문", description = "선택한 아기의 서울 기준 오늘 육아 기록에 대해 질문합니다.")
+    public ApiResponse<HandoverQuestionResponse> askQuestion(
+            @PathVariable Long babyId,
+            @RequestAttribute("userId") String userId,
+            @Valid @RequestBody HandoverQuestionRequest request
+    ) {
+        HandoverQuestionResponse response =
+                handoverBriefingService.answerQuestion(Long.valueOf(userId), babyId, request.question());
+        return ApiResponse.success("인수인계 질문에 답변했습니다.", response);
     }
 
     @GetMapping("/latest")
