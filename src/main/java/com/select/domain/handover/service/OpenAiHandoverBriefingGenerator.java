@@ -32,6 +32,13 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
 
     private static final String FINAL_SUMMARY_PREFIX = "한 줄 정리: ";
 
+    private static final String QUESTION_INSTRUCTIONS = """
+            다음 보호자의 질문에 한국어로 짧게 답하세요. 아래 질문 항목과 관련된 수치만 사용하세요.
+            입력 JSON은 기록일의 집계입니다. 측정값이 없거나 측정 건수가 일부뿐이면 이를 밝혀 주세요.
+            기록되지 않은 수치나 개별 시각은 짐작하지 마세요. 진행 중인 수면과 완료된 수면을 구분하세요.
+            진단이나 치료·약물·수유 지시, 정상·비정상 판정, 다른 아기와의 비교를 하지 마세요.
+            """;
+
     private final ObjectMapper mapper;
     private final String apiKey;
     private final String model;
@@ -65,16 +72,29 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
 
     @Override
     public String generate(DailyReportFacts facts) {
+        String summary = requestText(INSTRUCTIONS, facts, 1200, 8000);
+        if (!hasFinalOneLineSummary(summary)) {
+            throw unavailable();
+        }
+        return summary;
+    }
+
+    @Override
+    public String answer(DailyReportFacts facts, String questionFocus) {
+        return requestText(QUESTION_INSTRUCTIONS + "질문 항목: " + questionFocus, facts, 800, 2000);
+    }
+
+    private String requestText(String instructions, DailyReportFacts facts, int maxTokens, int maxLength) {
         if (apiKey.isBlank() || model.isBlank()) {
             throw unavailable();
         }
         try {
             Map<String, Object> body = Map.of(
                     "model", model,
-                    "instructions", INSTRUCTIONS,
+                    "instructions", instructions,
                     "input", mapper.writeValueAsString(facts),
                     "store", false,
-                    "max_output_tokens", 1200,
+                    "max_output_tokens", maxTokens,
                     "reasoning", Map.of("effort", "low")
             );
             HttpRequest request = HttpRequest.newBuilder(endpoint)
@@ -87,7 +107,7 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
             if (response.statusCode() != 200) {
                 throw unavailable();
             }
-            return extractText(response.body());
+            return extractText(response.body(), maxLength);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw unavailable();
@@ -96,7 +116,7 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
         }
     }
 
-    private String extractText(String responseBody) {
+    private String extractText(String responseBody, int maxLength) {
         var response = mapper.readTree(responseBody);
         if (!"completed".equals(response.path("status").asString())) {
             throw unavailable();
@@ -122,7 +142,7 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
             }
         }
         String text = summary.toString().strip();
-        if (text.isBlank() || text.length() > 8000 || !hasFinalOneLineSummary(text)) {
+        if (text.isBlank() || text.length() > maxLength) {
             throw unavailable();
         }
         return text;

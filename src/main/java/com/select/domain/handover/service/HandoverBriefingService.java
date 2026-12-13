@@ -2,6 +2,7 @@ package com.select.domain.handover.service;
 
 import com.select.domain.baby.entity.BabyFeature;
 import com.select.domain.handover.dto.response.HandoverBriefingResponse;
+import com.select.domain.handover.dto.response.HandoverQuestionResponse;
 import com.select.domain.handover.entity.HandoverBriefing;
 import com.select.domain.handover.exception.HandoverBriefingNotFoundException;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
@@ -10,6 +11,8 @@ import com.select.domain.handover.repository.HandoverBriefingRepository;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.report.dto.response.DailyReportFacts;
+import com.select.global.exception.BusinessException;
+import com.select.global.exception.ErrorCode;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -91,6 +94,36 @@ public class HandoverBriefingService {
                 .orElseThrow(HandoverBriefingNotFoundException::new);
 
         return toResponse(briefing);
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public HandoverQuestionResponse answerQuestion(Long userId, Long babyId, String question) {
+        requireQuestionAccess(userId, babyId);
+        String focus = HandoverQuestionFocus.from(question)
+                .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
+        rateLimiter.checkQuestion(babyId, userId);
+        LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
+        DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, recordDate);
+        if (!facts.hasRecords()) {
+            throw new NoDailyCareRecordException();
+        }
+
+        String answer;
+        try {
+            answer = handoverBriefingGenerator.answer(facts, focus);
+        } catch (HandoverBriefingGenerationException exception) {
+            throw new BusinessException(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE);
+        }
+        // 외부 응답을 기다리는 동안 조회 권한이 철회될 수 있습니다.
+        requireQuestionAccess(userId, babyId);
+        return new HandoverQuestionResponse(recordDate, answer);
+    }
+
+    private void requireQuestionAccess(Long userId, Long babyId) {
+        if (babyAccessRepository.findMemberId(userId, babyId, BabyFeature.HANDOVER.readPermission(), false,
+                BabyFeature.CARE.readPermission()).isEmpty()) {
+            throw new AccessDeniedException("인수인계 및 육아 기록 조회 권한이 필요합니다.");
+        }
     }
 
     private void requireWriteAccess(Long userId, Long babyId) {
