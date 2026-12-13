@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -213,17 +214,17 @@ class HandoverBriefingIntegrationTest {
                 babyId, readerMemberId, "HANDOVER_READ");
         doAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            return "오늘 기록된 수유량은 120mL입니다.";
+            return "오늘 수유 기록은 1회입니다.";
         }).when(generator).answer(any(), anyString());
 
-        var response = ask(readerId, FEEDING_QUESTION);
+        var response = ask(readerId, "{\"question\":\"오늘 총 몇 번 수유했어?\"}");
 
         assertStatus(200, response);
         var data = mapper.readTree(response.body()).path("data");
-        assertEquals("오늘 기록된 수유량은 120mL입니다.", data.path("answer").asString());
+        assertEquals("오늘 수유 기록은 1회입니다.", data.path("answer").asString());
         assertEquals(today.toString(), data.path("recordDate").asString());
         ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
-        verify(generator).answer(facts.capture(), anyString());
+        verify(generator).answer(facts.capture(), eq("수유 기록 횟수"));
         assertEquals(1L, facts.getValue().feedingCount());
         assertEquals(120L, facts.getValue().totalFeedingMl());
         assertEquals(today, facts.getValue().date());
