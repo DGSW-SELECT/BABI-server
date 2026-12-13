@@ -16,6 +16,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -87,6 +88,42 @@ class OpenAiHandoverBriefingGeneratorTest {
         assertEquals(0, calls.get());
     }
 
+    @Test
+    void answerUsesOnlyServerSelectedFocusAndAnonymousFacts() {
+        String focus = "수유 횟수와 기록된 총량";
+        setCompletedText("수유는 2회, 기록된 수유량은 총 240mL입니다.");
+
+        assertEquals("수유는 2회, 기록된 수유량은 총 240mL입니다.",
+                generator("test-api-key").answer(facts(), focus));
+
+        var request = mapper.readTree(requestBody.get());
+        assertTrue(request.path("instructions").asString().contains(focus));
+        assertEquals(mapper.readTree(mapper.writeValueAsString(facts())),
+                mapper.readTree(request.path("input").asString()));
+        assertFalse(request.path("store").asBoolean());
+        assertEquals(800, request.path("max_output_tokens").asInt());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void answerRejectsAnOversizedResult() {
+        setCompletedText("가".repeat(2001));
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "수면 시간"));
+    }
+
+    @Test
+    void invalidCredentialsOrProviderFailureDoNotRetryAnswers() {
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator(" ").answer(facts(), "수유 횟수"));
+        assertEquals(0, calls.get());
+
+        responseStatus = 429;
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "수유 횟수"));
+        assertEquals(1, calls.get());
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {401, 429, 500})
     void providerErrorsAreGenericAndNotRetried(int status) {
@@ -111,17 +148,13 @@ class OpenAiHandoverBriefingGeneratorTest {
         responseBody.set(payload);
         assertThrows(HandoverBriefingGenerationException.class,
                 () -> generator("test-api-key").generate(facts()));
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "수유 횟수"));
     }
 
     @Test
     void oversizedOutputIsRejectedInsteadOfTruncated() {
-        responseBody.set(mapper.writeValueAsString(Map.of(
-                "status", "completed",
-                "output", java.util.List.of(Map.of(
-                        "type", "message",
-                        "content", java.util.List.of(Map.of("type", "output_text", "text", "x".repeat(8001)))
-                ))
-        )));
+        setCompletedText("x".repeat(8001));
 
         assertThrows(HandoverBriefingGenerationException.class,
                 () -> generator("test-api-key").generate(facts()));
@@ -134,16 +167,19 @@ class OpenAiHandoverBriefingGeneratorTest {
             "한 줄 정리: 수유 기록을 확인했습니다.\n추가 본문"
     })
     void outputWithoutFinalOneLineSummaryIsRejected(String output) {
-        responseBody.set(mapper.writeValueAsString(Map.of(
-                "status", "completed",
-                "output", java.util.List.of(Map.of(
-                        "type", "message",
-                        "content", java.util.List.of(Map.of("type", "output_text", "text", output))
-                ))
-        )));
-
+        setCompletedText(output);
         assertThrows(HandoverBriefingGenerationException.class,
                 () -> generator("test-api-key").generate(facts()));
+    }
+
+    private void setCompletedText(String output) {
+        responseBody.set(mapper.writeValueAsString(Map.of(
+                "status", "completed",
+                "output", List.of(Map.of(
+                        "type", "message",
+                        "content", List.of(Map.of("type", "output_text", "text", output))
+                ))
+        )));
     }
 
     private OpenAiHandoverBriefingGenerator generator(String apiKey) {

@@ -2,6 +2,8 @@ package com.select.domain.handover.service;
 
 import com.select.domain.handover.exception.HandoverBriefingRateLimitedException;
 import com.select.domain.handover.exception.HandoverBriefingUnavailableException;
+import com.select.global.exception.BusinessException;
+import com.select.global.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -26,10 +28,22 @@ public class HandoverBriefingRateLimiter {
     }
 
     public void check(Long babyId) {
+        reserve("handover:generate:cooldown:" + babyId, ErrorCode.HANDOVER_BRIEFING_RATE_LIMITED);
+    }
+
+    public void checkQuestion(Long babyId, Long userId) {
+        try {
+            reserve("handover:question:cooldown:" + babyId + ":" + userId, ErrorCode.HANDOVER_QUESTION_RATE_LIMITED);
+        } catch (HandoverBriefingUnavailableException exception) {
+            throw new BusinessException(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE);
+        }
+    }
+
+    private void reserve(String key, ErrorCode rateLimitError) {
         Boolean accepted;
         try {
             accepted = redis.opsForValue().setIfAbsent(
-                    "handover:generate:cooldown:" + babyId,
+                    key,
                     "1",
                     Duration.ofSeconds(cooldownSeconds)
             );
@@ -41,7 +55,7 @@ public class HandoverBriefingRateLimiter {
                     new IllegalStateException("Briefing rate limit result unavailable"));
         }
         if (!accepted) {
-            throw new HandoverBriefingRateLimitedException(cooldownSeconds);
+            throw new HandoverBriefingRateLimitedException(cooldownSeconds, rateLimitError);
         }
     }
 }

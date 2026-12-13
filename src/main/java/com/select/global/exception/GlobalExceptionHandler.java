@@ -84,7 +84,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Integer.toString(exception.getRetryAfterSeconds()))
-                .body(createErrorResponseBody(ErrorCode.HANDOVER_BRIEFING_RATE_LIMITED, List.of()));
+                .body(createErrorResponseBody(exception.getErrorCode(), List.of()));
     }
 
     @ExceptionHandler(BabyInvitationException.class)

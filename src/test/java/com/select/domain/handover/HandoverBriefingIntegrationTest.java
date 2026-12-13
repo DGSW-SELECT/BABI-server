@@ -1,16 +1,20 @@
 package com.select.domain.handover;
 
 import com.select.domain.baby.entity.BabyMember;
+import com.select.domain.baby.entity.BabyPermission;
 import com.select.domain.baby.entity.BabyRole;
 import com.select.domain.baby.repository.BabyMemberRepository;
 import com.select.domain.baby.request.BabyCreateRequest;
 import com.select.domain.baby.service.BabyService;
+import com.select.domain.handover.exception.HandoverBriefingGenerationException;
+import com.select.domain.handover.exception.HandoverBriefingRateLimitedException;
 import com.select.domain.handover.repository.HandoverBriefingRepository;
 import com.select.domain.handover.service.HandoverBriefingGenerator;
 import com.select.domain.handover.service.HandoverBriefingRateLimiter;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.domain.user.entity.User;
 import com.select.domain.user.repository.UserRepository;
+import com.select.global.exception.ErrorCode;
 import com.select.global.security.jwt.JwtProvider;
 import com.select.global.security.jwt.TokenRevocationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,13 +37,17 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -51,6 +59,7 @@ import static org.mockito.Mockito.when;
 })
 class HandoverBriefingIntegrationTest {
 
+    private static final String FEEDING_QUESTION = "{\"question\":\"오늘 수유량은 얼마야?\"}";
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
 
     @LocalServerPort private int port;
@@ -72,6 +81,7 @@ class HandoverBriefingIntegrationTest {
     private Long outsiderId;
     private Long babyId;
     private Long writerMemberId;
+    private Long readerMemberId;
 
     @BeforeEach
     void setUp() {
@@ -81,7 +91,7 @@ class HandoverBriefingIntegrationTest {
         outsiderId = createUser("outsider");
         babyId = babies.createBaby(new BabyCreateRequest("아기", LocalDate.of(2026, 1, 1)), ownerId).babyId();
         writerMemberId = addMember(writerId, BabyRole.GUARDIAN, "CARE_WRITE");
-        addMember(readerId, BabyRole.VIEWER, "CARE_READ");
+        readerMemberId = addMember(readerId, BabyRole.VIEWER, "CARE_READ");
         when(generator.generate(any())).thenReturn("다음 보호자를 위한 브리핑입니다.");
     }
 
@@ -187,6 +197,137 @@ class HandoverBriefingIntegrationTest {
         verify(generator, never()).generate(any());
     }
 
+    @Test
+    void viewerCanAskAboutOnlyThisBabysTodayRecordsWithoutAnExistingBriefing() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDateTime start = today.atStartOfDay();
+        Long otherBabyId = babies.createBaby(
+                new BabyCreateRequest("다른 아기", today.minusMonths(6)), outsiderId).babyId();
+        insertFeeding(babyId, start.minusSeconds(1), 300);
+        insertFeeding(babyId, start, 120);
+        insertFeeding(babyId, start.plusDays(1), 260);
+        insertFeeding(otherBabyId, start, 220);
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, "HANDOVER_READ");
+        doAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return "오늘 기록된 수유량은 120mL입니다.";
+        }).when(generator).answer(any(), anyString());
+
+        var response = ask(readerId, FEEDING_QUESTION);
+
+        assertStatus(200, response);
+        var data = mapper.readTree(response.body()).path("data");
+        assertEquals("오늘 기록된 수유량은 120mL입니다.", data.path("answer").asString());
+        assertEquals(today.toString(), data.path("recordDate").asString());
+        ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
+        verify(generator).answer(facts.capture(), anyString());
+        assertEquals(1L, facts.getValue().feedingCount());
+        assertEquals(120L, facts.getValue().totalFeedingMl());
+        assertEquals(today, facts.getValue().date());
+        verify(rateLimiter).checkQuestion(babyId, readerId);
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void bothReadPermissionsAndActiveMembershipAreRequiredBeforeRateLimitingOrCallingAi() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        assertStatus(401, ask(null, FEEDING_QUESTION));
+        assertStatus(403, ask(outsiderId, FEEDING_QUESTION));
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        assertStatus(403, ask(readerId, FEEDING_QUESTION));
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+        assertStatus(403, ask(readerId, FEEDING_QUESTION));
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, "CARE_READ");
+        jdbc.update("UPDATE baby_members SET removed_at=CURRENT_TIMESTAMP WHERE id=?", readerMemberId);
+        assertStatus(403, ask(readerId, FEEDING_QUESTION));
+        verifyNoInteractions(rateLimiter, generator);
+    }
+
+    @Test
+    void revokingReadAccessWhileAiIsWorkingDoesNotReturnTheAnswer() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        doAnswer(invocation -> {
+            jdbc.update("UPDATE baby_members SET removed_at=CURRENT_TIMESTAMP WHERE id=?", readerMemberId);
+            return "권한 해제 후 응답";
+        }).when(generator).answer(any(), anyString());
+
+        var response = ask(readerId, FEEDING_QUESTION);
+
+        assertStatus(403, response);
+        assertFalse(response.body().contains("권한 해제 후 응답"));
+    }
+
+    @Test
+    void questionValidatesMissingBlankAndOversizedTextBeforeCallingAi() throws Exception {
+        assertStatus(400, ask(ownerId, "{}"));
+        assertStatus(400, ask(ownerId, "{\"question\":\"   \"}"));
+        assertStatus(400, ask(ownerId, mapper.writeValueAsString(Map.of("question", "가".repeat(301)))));
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void unsupportedQuestionsDoNotConsumeTheUsersNextQuestion() throws Exception {
+        var response = ask(ownerId, "{\"question\":\"어제 수유량은 얼마야?\"}");
+
+        assertStatus(400, response);
+        assertEquals("HANDOVER_QUESTION_UNSUPPORTED",
+                mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void questionCooldownReturnsItsErrorCodeAndRetryAfterWithoutCallingAi() throws Exception {
+        doThrow(new HandoverBriefingRateLimitedException(37, ErrorCode.HANDOVER_QUESTION_RATE_LIMITED))
+                .when(rateLimiter).checkQuestion(babyId, ownerId);
+
+        var response = ask(ownerId, FEEDING_QUESTION);
+
+        assertStatus(429, response);
+        assertEquals("37", response.headers().firstValue("Retry-After").orElseThrow());
+        assertEquals("HANDOVER_QUESTION_RATE_LIMITED",
+                mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void noRecordsAndAiFailureReturnDifferentQuestionErrors() throws Exception {
+        var noRecords = ask(ownerId, FEEDING_QUESTION);
+        assertStatus(404, noRecords);
+        assertEquals("NO_DAILY_CARE_RECORD", mapper.readTree(noRecords.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
+
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        when(generator.answer(any(), anyString())).thenThrow(new HandoverBriefingGenerationException());
+        var failure = ask(ownerId, FEEDING_QUESTION);
+        assertStatus(503, failure);
+        assertEquals("HANDOVER_QUESTION_UNAVAILABLE", mapper.readTree(failure.body()).path("error").path("code").asString());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void swaggerDescribesQuestionPostAndRequestBody() throws Exception {
+        var response = request("GET", "/v3/api-docs", null);
+        assertStatus(200, response);
+        var document = mapper.readTree(response.body());
+        var post = document.path("paths").path("/babi/api/babies/{babyId}/handover-briefings/questions").path("post");
+        var body = post.path("requestBody");
+        assertTrue(body.path("required").asBoolean());
+        String schemaReference = body.path("content").path("application/json").path("schema").path("$ref").asString();
+        assertTrue(schemaReference.startsWith("#/components/schemas/"));
+        var schema = document.at(schemaReference.substring(1));
+        assertEquals("string", schema.path("properties").path("question").path("type").asString());
+    }
+
+    private HttpResponse<String> ask(Long userId, String body) throws Exception {
+        return request("POST", briefingUrl() + "/questions", userId, body);
+    }
+
     private Long createUser(String nickname) {
         return users.saveAndFlush(User.builder()
                 .email(UUID.randomUUID() + "@example.invalid")
@@ -222,12 +363,21 @@ class HandoverBriefingIntegrationTest {
     }
 
     private HttpResponse<String> request(String method, String path, Long userId) throws Exception {
+        return request(method, path, userId, null);
+    }
+
+    private HttpResponse<String> request(String method, String path, Long userId, String body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(15));
         if (userId != null) {
             request.header("Authorization", "Bearer " + jwt.createAccessToken(userId.toString()));
         }
-        return client.send(request.method(method, HttpRequest.BodyPublishers.noBody()).build(),
+        var publisher = HttpRequest.BodyPublishers.noBody();
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+            publisher = HttpRequest.BodyPublishers.ofString(body);
+        }
+        return client.send(request.method(method, publisher).build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 
