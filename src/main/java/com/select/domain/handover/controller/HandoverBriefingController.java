@@ -37,7 +37,7 @@ public class HandoverBriefingController {
     }
 
     @PostMapping("/questions")
-    @Operation(summary = "인수인계 AI 질문", description = "선택한 아기의 서울 기준 오늘 육아 기록에 대해 질문합니다.")
+    @Operation(summary = "인수인계 질문", description = "서울 기준 오늘의 항목별 수치는 기록에서 직접 답하고, 전체 요약을 요청하면 AI가 정리합니다.")
     public ApiResponse<HandoverQuestionResponse> askQuestion(
             @PathVariable Long babyId,
             @RequestAttribute("userId") String userId,

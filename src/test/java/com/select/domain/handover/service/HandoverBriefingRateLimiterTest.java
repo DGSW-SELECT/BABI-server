@@ -6,14 +6,20 @@ import com.select.global.exception.BusinessException;
 import com.select.global.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@ExtendWith(OutputCaptureExtension.class)
 class HandoverBriefingRateLimiterTest {
 
     private ValueOperations<String, String> values;
@@ -58,7 +64,7 @@ class HandoverBriefingRateLimiterTest {
     }
 
     @Test
-    void questionsHaveASeparateCooldownPerGuardianAndBaby() {
+    void questionsHaveASeparateCooldownPerGuardianAndBaby(CapturedOutput output) {
         when(values.setIfAbsent("handover:question:cooldown:2:10", "1", COOLDOWN)).thenReturn(true, false);
         when(values.setIfAbsent("handover:question:cooldown:2:11", "1", COOLDOWN)).thenReturn(true);
         when(values.setIfAbsent("handover:question:cooldown:3:10", "1", COOLDOWN)).thenReturn(true);
@@ -71,13 +77,27 @@ class HandoverBriefingRateLimiterTest {
         limiter.checkQuestion(2L, 11L);
         limiter.checkQuestion(3L, 10L);
         limiter.check(2L);
+        assertFalse(output.getAll().contains("handover_ai"));
     }
 
     @Test
-    void questionFailsClosedWhenItsReservationIsUnavailable() {
-        when(values.setIfAbsent("handover:question:cooldown:2:10", "1", COOLDOWN)).thenReturn(null);
-        assertEquals(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE,
-                assertThrows(BusinessException.class, () -> limiter.checkQuestion(2L, 10L)).getErrorCode());
+    void questionLogsOnlyOneSafeReasonPerFailedReservation(CapturedOutput output) {
+        String privateKey = "handover:question:cooldown:2:10";
+        when(values.setIfAbsent(privateKey, "1", COOLDOWN))
+                .thenThrow(new RedisConnectionFailureException("private-redis-address"))
+                .thenThrow(new IllegalStateException("private-command-details"))
+                .thenReturn(null);
+
+        var expectedReasons = List.of("connection_failed", "command_failed", "missing_result");
+        for (String reason : expectedReasons) {
+            var error = assertThrows(BusinessException.class, () -> limiter.checkQuestion(2L, 10L));
+            assertEquals(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE, error.getErrorCode());
+            assertTrue(output.getAll().contains("handover_ai operation=question stage=redis reason=" + reason));
+        }
+        assertEquals(expectedReasons.size(), output.getAll().lines().filter(line -> line.contains("handover_ai")).count());
+        assertFalse(output.getAll().contains(privateKey));
+        assertFalse(output.getAll().contains("private-redis-address"));
+        assertFalse(output.getAll().contains("private-command-details"));
     }
 
     @Test
