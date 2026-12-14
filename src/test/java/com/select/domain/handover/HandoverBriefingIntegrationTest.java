@@ -97,7 +97,7 @@ class HandoverBriefingIntegrationTest {
         babyId = babies.createBaby(new BabyCreateRequest("아기", LocalDate.of(2026, 1, 1)), ownerId).babyId();
         writerMemberId = addMember(writerId, BabyRole.GUARDIAN, "CARE_WRITE");
         readerMemberId = addMember(readerId, BabyRole.VIEWER, "CARE_READ");
-        when(generator.generate(any())).thenReturn("다음 보호자를 위한 브리핑입니다.");
+        when(generator.generate(any())).thenReturn("한 줄 정리: 오늘 수유 기록을 확인했습니다.");
     }
 
     @Test
@@ -117,14 +117,20 @@ class HandoverBriefingIntegrationTest {
                 babyId, Timestamp.valueOf(start.plusHours(2)));
         doAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            return "다음 보호자를 위한 브리핑입니다.";
+            return "한 줄 정리: 수유와 수면, 체온 기록이 있습니다.";
         }).when(generator).generate(any());
 
         HttpResponse<String> response = request("POST", briefingUrl(), ownerId);
 
         assertStatus(200, response);
-        assertEquals("다음 보호자를 위한 브리핑입니다.",
-                mapper.readTree(response.body()).path("data").path("summary").asString());
+        String summary = mapper.readTree(response.body()).path("data").path("summary").asString();
+        assertEquals("""
+                울음: 기록 없음
+                수면: 1회 · 1시간
+                체온: 1회 · 36.5°C
+                수유: 1회 · 총 120mL
+                기저귀: 기록 없음
+                한 줄 정리: 수유와 수면, 체온 기록이 있습니다.""", summary);
         ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
         verify(generator).generate(facts.capture());
         assertEquals(today, facts.getValue().date());
@@ -138,6 +144,77 @@ class HandoverBriefingIntegrationTest {
         assertEquals("COMPLETED", saved.getStatus());
         assertEquals(today.atStartOfDay(), saved.getPeriodStart());
         assertNotNull(saved.getPeriodEnd());
+        assertEquals(summary, saved.getSummary());
+
+        insertFeeding(babyId, start.plusHours(3), 200);
+        var latest = request("GET", briefingUrl() + "/latest", readerId);
+        assertStatus(200, latest);
+        assertEquals(summary, mapper.readTree(latest.body()).path("data").path("summary").asString());
+    }
+
+    @Test
+    void previewsOnlySelectedBabysTodayRecordsBeforeTheFirstDelivery() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeedingsAcrossBabiesAndDates(today);
+        jdbc.update("INSERT INTO cry_records(baby_id,occurred_at) VALUES (?,?)",
+                babyId, Timestamp.valueOf(today.atTime(9, 30)));
+        jdbc.update("INSERT INTO sleep_records(baby_id,sleep_start_at) VALUES (?,?)",
+                babyId, Timestamp.valueOf(today.atTime(10, 0)));
+
+        var response = request("GET", briefingUrl() + "/latest", readerId);
+
+        assertStatus(200, response);
+        var data = mapper.readTree(response.body()).path("data");
+        assertEquals(today.toString(), data.path("briefingDate").asString());
+        assertEquals("""
+                오늘 기록 미리보기 · 아직 전달된 브리핑이 없습니다.
+                울음: 1회
+                수면: 진행 중 1건
+                체온: 기록 없음
+                수유: 1회 · 총 120mL
+                기저귀: 기록 없음""", data.path("summary").asString());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void handoverReadAloneAllowsSavedBriefingsButNotAPreviewOfLiveRecords() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeeding(babyId, today.atTime(8, 0), 120);
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+
+        var before = request("GET", briefingUrl() + "/latest", readerId);
+        assertStatus(404, before);
+        assertEquals("HANDOVER_BRIEFING_NOT_FOUND", mapper.readTree(before.body()).path("error").path("code").asString());
+        insertBriefing(today, today.atTime(7, 0), "저장한 브리핑");
+        var after = request("GET", briefingUrl() + "/latest", readerId);
+        assertStatus(200, after);
+        assertEquals("저장한 브리핑", mapper.readTree(after.body()).path("data").path("summary").asString());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void noBriefingAndNoRecordsTodayStillReturnNotFound() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atStartOfDay().minusSeconds(1), 90);
+        var response = request("GET", briefingUrl() + "/latest", ownerId);
+        assertStatus(404, response);
+        assertEquals("HANDOVER_BRIEFING_NOT_FOUND", mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void aiFailureDoesNotPublishThePreviewAsABriefing() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        when(generator.generate(any())).thenThrow(new HandoverBriefingGenerationException());
+
+        var response = request("POST", briefingUrl(), ownerId);
+        assertStatus(503, response);
+        assertEquals("HANDOVER_BRIEFING_GENERATION_FAILED",
+                mapper.readTree(response.body()).path("error").path("code").asString());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
     }
 
     @Test
@@ -160,7 +237,7 @@ class HandoverBriefingIntegrationTest {
         assertEquals("NO_DAILY_CARE_RECORD",
                 mapper.readTree(response.body()).path("error").path("code").asString());
         verifyNoInteractions(generator);
-        assertEquals(0L, briefings.count());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
     }
 
     @Test
@@ -173,7 +250,7 @@ class HandoverBriefingIntegrationTest {
         }).when(generator).generate(any());
 
         assertStatus(403, request("POST", briefingUrl(), writerId));
-        assertEquals(0L, briefings.count());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
     }
 
     @Test

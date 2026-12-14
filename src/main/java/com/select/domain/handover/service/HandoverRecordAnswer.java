@@ -80,7 +80,7 @@ final class HandoverRecordAnswer {
         }
     }
 
-    private static String durationLabel(long minutes) {
+    static String durationLabel(long minutes) {
         long hours = minutes / 60;
         long remaining = minutes % 60;
         if (hours == 0) {
@@ -105,7 +105,7 @@ final class HandoverRecordAnswer {
         };
     }
 
-    private static String celsius(Double value) {
+    static String celsius(Double value) {
         return String.format(Locale.ROOT, "%.1f°C", value);
     }
 }
