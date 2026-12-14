@@ -78,7 +78,7 @@ class OpenAiHandoverBriefingGeneratorTest {
     void sendsOnlyAnonymousNumericFactsToResponsesApi() {
         OpenAiHandoverBriefingGenerator generator = generator("test-api-key");
 
-        assertEquals("수유 2회와 수면 60분을 기록했습니다.\n한 줄 정리: 수유와 수면 기록을 확인했습니다.",
+        assertEquals("한 줄 정리: 수유와 수면 기록을 확인했습니다.",
                 generator.generate(facts()));
 
         var request = mapper.readTree(requestBody.get());
@@ -93,6 +93,49 @@ class OpenAiHandoverBriefingGeneratorTest {
         for (String field : new String[]{"babyId", "userId", "name", "email", "note", "transcript", "memo"}) {
             assertFalse(input.has(field), field);
         }
+    }
+
+    @Test
+    void keepsOnlyTheFinalLineEvenWhenAiIncludesItsOwnCardValues() {
+        setCompletedText("수유: 999회\r\n울음: 알 수 없음\r\n한 줄 정리: 수유 기록이 있습니다.");
+
+        assertEquals("한 줄 정리: 수유 기록이 있습니다.", generator("test-api-key").generate(facts()));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void acceptsTheRequestedSingleLineWithoutABody() {
+        setCompletedText("한 줄 정리: 오늘 기록을 확인했습니다.");
+        assertEquals("한 줄 정리: 오늘 기록을 확인했습니다.", generator("test-api-key").generate(facts()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u200B", "\u00A0", "\uFEFF", "\u3164", "\u115F\u1160\uFFA0", " \t\u202F\u2060\u200D\u3000"})
+    void rejectsInvisibleTextAfterSummaryPrefix(String invisible) {
+        setCompletedText("수유 2회를 기록했습니다.\n한 줄 정리: " + invisible);
+
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").generate(facts()));
+        assertDiagnostic("briefing", "summary_format");
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void rejectsInvisibleQuestionAnswer() {
+        setCompletedText("\u00A0\u200B\uFEFF");
+
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> generator("test-api-key").answer(facts(), "오늘 기록의 항목별 요약"));
+        assertDiagnostic("question", "empty_response");
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void preservesVisibleSummaryContainingSpecialSpaces() {
+        String summary = "한 줄 정리: 수유\u00A02회와 수면\u200B 기록이 있습니다.";
+        setCompletedText(summary);
+
+        assertEquals(summary, generator("test-api-key").generate(facts()));
     }
 
     @Test

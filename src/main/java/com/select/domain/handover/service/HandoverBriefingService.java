@@ -71,11 +71,15 @@ public class HandoverBriefingService {
             throw new NoDailyCareRecordException();
         }
 
-        String summary;
+        String finalLine;
         try {
-            summary = handoverBriefingGenerator.generate(facts);
+            finalLine = handoverBriefingGenerator.generate(facts);
         } catch (RuntimeException e) {
             throw new HandoverBriefingGenerationException(e);
+        }
+        String summary = HandoverBriefingSummary.cardLines(facts) + "\n" + finalLine;
+        if (summary.length() > 8000) {
+            throw new HandoverBriefingGenerationException();
         }
         return transactions.execute(status -> {
             babyRepository.findByIdForUpdate(babyId)
@@ -91,11 +95,23 @@ public class HandoverBriefingService {
     @Transactional(readOnly = true)
     public HandoverBriefingResponse getLatestBriefing(Long userId, Long babyId) {
         requireReadAccess(userId, babyId);
-        HandoverBriefing briefing = handoverBriefingRepository
-                .findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId)
-                .orElseThrow(HandoverBriefingNotFoundException::new);
+        return handoverBriefingRepository.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId)
+                .map(this::toResponse)
+                .orElseGet(() -> previewToday(userId, babyId));
+    }
 
-        return toResponse(briefing);
+    private HandoverBriefingResponse previewToday(Long userId, Long babyId) {
+        // 저장된 브리핑을 읽는 권한만으로 원본 육아 기록까지 조회할 수는 없다.
+        if (!canReadHandoverAndCare(userId, babyId)) {
+            throw new HandoverBriefingNotFoundException();
+        }
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, today);
+        if (!facts.hasRecords()) {
+            throw new HandoverBriefingNotFoundException();
+        }
+        return new HandoverBriefingResponse(today,
+                "오늘 기록 미리보기 · 아직 전달된 브리핑이 없습니다.\n" + HandoverBriefingSummary.cardLines(facts));
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -127,10 +143,14 @@ public class HandoverBriefingService {
     }
 
     private void requireQuestionAccess(Long userId, Long babyId) {
-        if (babyAccessRepository.findMemberId(userId, babyId, BabyFeature.HANDOVER.readPermission(), false,
-                BabyFeature.CARE.readPermission()).isEmpty()) {
+        if (!canReadHandoverAndCare(userId, babyId)) {
             throw new AccessDeniedException("인수인계 및 육아 기록 조회 권한이 필요합니다.");
         }
+    }
+
+    private boolean canReadHandoverAndCare(Long userId, Long babyId) {
+        return babyAccessRepository.findMemberId(userId, babyId, BabyFeature.HANDOVER.readPermission(), false,
+                BabyFeature.CARE.readPermission()).isPresent();
     }
 
     private void requireWriteAccess(Long userId, Long babyId) {
