@@ -49,6 +49,8 @@ public class HandoverBriefingController {
     }
 
     @GetMapping("/latest")
+    @Operation(summary = "최신 인수인계 브리핑 조회",
+            description = "전달 이력이 없고 육아 기록 조회 권한도 있으면 오늘의 기록을 미리 보여 줍니다. AI 호출이나 저장은 하지 않습니다.")
     public ApiResponse<HandoverBriefingResponse> getLatestBriefing(
             @PathVariable Long babyId,
             @RequestAttribute("userId") String userId
@@ -56,6 +58,6 @@ public class HandoverBriefingController {
         HandoverBriefingResponse response =
                 handoverBriefingService.getLatestBriefing(Long.valueOf(userId), babyId);
 
-        return new ApiResponse<>(true, "최신 인수인계 브리핑을 조회했습니다.", response);
+        return ApiResponse.success("인수인계 내용을 조회했습니다.", response);
     }
 }

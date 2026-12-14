@@ -65,19 +65,35 @@ class HandoverBriefingServiceTest {
     void createsAndSavesBriefingFromAnonymousTodayFacts() {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         DailyReportFacts facts = facts(today);
-        HandoverBriefing saved = briefing(today, "오늘 수유와 낮잠을 정리했습니다.");
         when(records.findToday(2L, today)).thenReturn(facts);
-        when(generator.generate(facts)).thenReturn("오늘 수유와 낮잠을 정리했습니다.");
-        when(briefings.save(any(HandoverBriefing.class))).thenReturn(saved);
+        when(generator.generate(facts)).thenReturn("한 줄 정리: 오늘 수유와 낮잠을 정리했습니다.");
+        when(briefings.save(any(HandoverBriefing.class))).thenAnswer(call -> call.getArgument(0));
 
         HandoverBriefingResponse response = service.createBriefing(1L, 2L);
 
         assertEquals(today, response.briefingDate());
-        assertEquals("오늘 수유와 낮잠을 정리했습니다.", response.summary());
+        assertEquals("""
+                울음: 기록 없음
+                수면: 1회 · 1시간
+                체온: 1회 · 36.7°C
+                수유: 2회 · 총 240mL
+                기저귀: 1회
+                한 줄 정리: 오늘 수유와 낮잠을 정리했습니다.""", response.summary());
         verify(briefings).save(any(HandoverBriefing.class));
         InOrder order = inOrder(generator, transactionManager);
         order.verify(generator).generate(facts);
         order.verify(transactionManager).getTransaction(any());
+    }
+
+    @Test
+    void enforcesTheLengthLimitAfterAddingCards() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        DailyReportFacts facts = facts(today);
+        when(records.findToday(2L, today)).thenReturn(facts);
+        when(generator.generate(facts)).thenReturn("한 줄 정리: " + "가".repeat(7990));
+
+        assertThrows(HandoverBriefingGenerationException.class, () -> service.createBriefing(1L, 2L));
+        verifyNoInteractions(briefings, transactionManager);
     }
 
     @Test
@@ -128,15 +144,16 @@ class HandoverBriefingServiceTest {
 
         assertEquals(LocalDate.of(2026, 10, 27), response.briefingDate());
         assertEquals("저장된 브리핑", response.summary());
-        verifyNoInteractions(rateLimiter);
+        verifyNoInteractions(rateLimiter, records, generator);
     }
 
     @Test
-    void throwsWhenLatestBriefingDoesNotExist() {
+    void neverLooksUpLiveRecordsForAHandoverOnlyReaderWithoutASavedBriefing() {
         when(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(2L)).thenReturn(Optional.empty());
 
         assertThrows(HandoverBriefingNotFoundException.class,
                 () -> service.getLatestBriefing(1L, 2L));
+        verifyNoInteractions(rateLimiter, records, generator);
     }
 
     @Test
