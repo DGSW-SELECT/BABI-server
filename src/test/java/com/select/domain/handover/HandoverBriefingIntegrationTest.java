@@ -107,6 +107,7 @@ class HandoverBriefingIntegrationTest {
         LocalDateTime end = today.plusDays(1).atStartOfDay();
         Long otherBabyId = babies.createBaby(
                 new BabyCreateRequest("다른 아기", LocalDate.of(2026, 2, 1)), outsiderId).babyId();
+        insertDiaper(start.plusMinutes(30));
         insertFeeding(babyId, start.minusSeconds(1), 900);
         insertFeeding(babyId, start, 120);
         insertFeeding(babyId, end, 800);
@@ -129,7 +130,6 @@ class HandoverBriefingIntegrationTest {
                 수면: 1회 · 1시간
                 체온: 1회 · 36.5°C
                 수유: 1회 · 총 120mL
-                기저귀: 기록 없음
                 한 줄 정리: 수유와 수면, 체온 기록이 있습니다.""", summary);
         ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
         verify(generator).generate(facts.capture());
@@ -156,6 +156,7 @@ class HandoverBriefingIntegrationTest {
     void previewsOnlySelectedBabysTodayRecordsBeforeTheFirstDelivery() throws Exception {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         insertFeedingsAcrossBabiesAndDates(today);
+        insertDiaper(today.atTime(8, 0));
         jdbc.update("INSERT INTO cry_records(baby_id,occurred_at) VALUES (?,?)",
                 babyId, Timestamp.valueOf(today.atTime(9, 30)));
         jdbc.update("INSERT INTO sleep_records(baby_id,sleep_start_at) VALUES (?,?)",
@@ -171,8 +172,7 @@ class HandoverBriefingIntegrationTest {
                 울음: 1회
                 수면: 진행 중 1건
                 체온: 기록 없음
-                수유: 1회 · 총 120mL
-                기저귀: 기록 없음""", data.path("summary").asString());
+                수유: 1회 · 총 120mL""", data.path("summary").asString());
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
         verifyNoInteractions(generator, rateLimiter);
     }
@@ -193,6 +193,41 @@ class HandoverBriefingIntegrationTest {
         var after = request("GET", briefingUrl() + "/latest", readerId);
         assertStatus(200, after);
         assertEquals("저장한 브리핑", mapper.readTree(after.body()).path("data").path("summary").asString());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void diapersAloneDoNotTriggerABriefingButRemainAvailableForDirectQuestions() throws Exception {
+        insertDiaper(LocalDate.now(SEOUL_ZONE).atTime(10, 0));
+
+        var preview = request("GET", briefingUrl() + "/latest", readerId);
+        assertStatus(404, preview);
+        assertEquals("HANDOVER_BRIEFING_NOT_FOUND", mapper.readTree(preview.body()).path("error").path("code").asString());
+        var create = request("POST", briefingUrl(), ownerId);
+        assertStatus(404, create);
+        assertEquals("NO_DAILY_CARE_RECORD", mapper.readTree(create.body()).path("error").path("code").asString());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+
+        var answer = ask(ownerId, "{\"question\":\"기저귀 몇 번 갈았어?\"}");
+        assertStatus(200, answer);
+        assertEquals("오늘 기저귀 교체 기록은 1회입니다.", mapper.readTree(answer.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void latestHidesTheOldDiaperCardWithoutChangingTheSavedBriefing() throws Exception {
+        LocalDate yesterday = LocalDate.now(SEOUL_ZONE).minusDays(1);
+        String stored = "수유: 2회 · 총 240mL\n기저귀: 1회\n한 줄 정리: 수유와 기저귀 기록이 있습니다.";
+        insertBriefing(yesterday, yesterday.atTime(18, 0), stored);
+        insertFeeding(babyId, yesterday.plusDays(1).atTime(9, 0), 100);
+
+        var latest = request("GET", briefingUrl() + "/latest", readerId);
+
+        assertStatus(200, latest);
+        var data = mapper.readTree(latest.body()).path("data");
+        assertEquals(yesterday.toString(), data.path("briefingDate").asString());
+        assertEquals("수유: 2회 · 총 240mL\n한 줄 정리: 수유 2회 · 총 240mL", data.path("summary").asString());
+        assertEquals(stored, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
         verifyNoInteractions(generator, rateLimiter);
     }
 
@@ -493,6 +528,11 @@ class HandoverBriefingIntegrationTest {
         insertFeeding(babyId, start, 120);
         insertFeeding(babyId, start.plusDays(1), 260);
         insertFeeding(otherBabyId, start, 220);
+    }
+
+    private void insertDiaper(LocalDateTime occurredAt) {
+        jdbc.update("INSERT INTO diaper_records(baby_id,diaper_type,occurred_at) VALUES (?,'URINE',?)",
+                babyId, Timestamp.valueOf(occurredAt));
     }
 
     private void insertFeeding(Long targetBabyId, LocalDateTime occurredAt, int amountMl) {
