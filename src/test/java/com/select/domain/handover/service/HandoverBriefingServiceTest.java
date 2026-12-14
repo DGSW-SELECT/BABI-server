@@ -142,7 +142,7 @@ class HandoverBriefingServiceTest {
         HandoverBriefingResponse response = service.getLatestBriefing(1L, 2L);
 
         assertEquals(LocalDate.of(2026, 10, 27), response.briefingDate());
-        assertEquals("저장된 브리핑", response.summary());
+        assertEquals("이전 전달 내용 · 2026-10-27\n저장된 브리핑", response.summary());
         verifyNoInteractions(rateLimiter, records, generator);
     }
 

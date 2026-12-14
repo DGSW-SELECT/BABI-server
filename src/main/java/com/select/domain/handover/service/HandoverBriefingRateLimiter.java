@@ -11,6 +11,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Component
@@ -39,24 +40,32 @@ public class HandoverBriefingRateLimiter {
     }
 
     private void reserve(String key, ErrorCode rateLimitError) {
-        Boolean accepted;
+        Long remainingMillis;
         try {
-            accepted = redis.opsForValue().setIfAbsent(
+            Boolean accepted = redis.opsForValue().setIfAbsent(
                     key,
                     "1",
                     Duration.ofSeconds(cooldownSeconds)
             );
+            if (Boolean.TRUE.equals(accepted)) {
+                return;
+            }
+            remainingMillis = accepted == null ? null : redis.getExpire(key, TimeUnit.MILLISECONDS);
         } catch (RuntimeException exception) {
             String reason = exception instanceof RedisConnectionFailureException ? "connection_failed" : "command_failed";
             throw unavailable(rateLimitError, reason, exception);
         }
-        if (accepted == null) {
+        if (remainingMillis == null) {
             throw unavailable(rateLimitError, "missing_result",
                     new IllegalStateException("Briefing rate limit result unavailable"));
         }
-        if (!accepted) {
-            throw new HandoverBriefingRateLimitedException(cooldownSeconds, rateLimitError);
+        // SET NX 거절 직후 만료된 키(-2)는 1초 후 재시도한다. 만료 설정이 없는 키(-1)는 장애다.
+        if (remainingMillis < 0 && remainingMillis != -2) {
+            throw unavailable(rateLimitError, "invalid_ttl",
+                    new IllegalStateException("Briefing cooldown has no expiry"));
         }
+        int retryAfterSeconds = Math.clamp(Math.ceilDiv(remainingMillis, 1000L), 1, Integer.MAX_VALUE);
+        throw new HandoverBriefingRateLimitedException(retryAfterSeconds, rateLimitError);
     }
 
     private RuntimeException unavailable(ErrorCode rateLimitError, String reason, RuntimeException cause) {
