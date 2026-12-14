@@ -90,7 +90,7 @@ class OpenAiHandoverBriefingGeneratorTest {
         assertEquals("Bearer test-api-key", authorization.get());
         var input = mapper.readTree(request.path("input").asString());
         assertEquals(240, input.path("totalFeedingMl").asLong());
-        for (String field : new String[]{"babyId", "userId", "name", "email", "note", "transcript", "memo"}) {
+        for (String field : new String[]{"babyId", "userId", "name", "email", "note", "transcript", "memo", "diaperCount"}) {
             assertFalse(input.has(field), field);
         }
     }
@@ -273,6 +273,7 @@ class OpenAiHandoverBriefingGeneratorTest {
     @ValueSource(strings = {
             "수유 2회를 기록했습니다.",
             "수유 2회를 기록했습니다.\n한 줄 정리: ",
+            "한 줄 정리: 기저귀를 1회 교체했습니다.",
             "한 줄 정리: 수유 기록을 확인했습니다.\n추가 본문"
     })
     void outputWithoutFinalOneLineSummaryIsRejected(String output) {
