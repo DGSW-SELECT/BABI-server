@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.net.URI;
@@ -27,6 +28,7 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
 
     private static final String INSTRUCTIONS = """
             주어진 JSON의 오늘 육아 통계만 사용해 다음 보호자를 위한 한국어 요약 한 문장만 작성하세요.
+            울음·수면·체온·수유 네 항목만 요약하세요.
             항목별 수치 목록은 서버가 별도로 표시하므로 반복하지 마세요.
             기록이 없거나 측정값이 없는 항목은 없다고 구분하고 추측하지 마세요.
             진단, 치료·약물·수유 지시, 정상·비정상 판정이나 다른 아기와의 비교는 하지 마세요.
@@ -79,7 +81,7 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
         String summary = requestText("briefing", INSTRUCTIONS, facts, 1200, 8000);
         int lastBreak = Math.max(summary.lastIndexOf('\n'), summary.lastIndexOf('\r'));
         String lastLine = summary.substring(lastBreak + 1).strip();
-        if (!lastLine.startsWith(FINAL_SUMMARY_PREFIX)
+        if (!lastLine.startsWith(FINAL_SUMMARY_PREFIX) || lastLine.contains("기저귀")
                 || !hasResponseContent(lastLine.substring(FINAL_SUMMARY_PREFIX.length()))) {
             throw unavailable("briefing", "summary_format");
         }
@@ -100,10 +102,14 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
         }
         HttpResponse<String> response;
         try {
+            ObjectNode input = mapper.valueToTree(facts);
+            if ("briefing".equals(operation)) {
+                input.remove("diaperCount");
+            }
             Map<String, Object> body = Map.of(
                     "model", model,
                     "instructions", instructions,
-                    "input", mapper.writeValueAsString(facts),
+                    "input", mapper.writeValueAsString(input),
                     "store", false,
                     "max_output_tokens", maxTokens,
                     "reasoning", Map.of("effort", "low")

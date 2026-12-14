@@ -77,7 +77,6 @@ class HandoverBriefingServiceTest {
                 수면: 1회 · 1시간
                 체온: 1회 · 36.7°C
                 수유: 2회 · 총 240mL
-                기저귀: 1회
                 한 줄 정리: 오늘 수유와 낮잠을 정리했습니다.""", response.summary());
         verify(briefings).save(any(HandoverBriefing.class));
         InOrder order = inOrder(generator, transactionManager);

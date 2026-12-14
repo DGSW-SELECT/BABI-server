@@ -67,7 +67,7 @@ public class HandoverBriefingService {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, today);
 
-        if (!facts.hasRecords()) {
+        if (!HandoverBriefingSummary.hasCardRecords(facts)) {
             throw new NoDailyCareRecordException();
         }
 
@@ -107,7 +107,7 @@ public class HandoverBriefingService {
         }
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, today);
-        if (!facts.hasRecords()) {
+        if (!HandoverBriefingSummary.hasCardRecords(facts)) {
             throw new HandoverBriefingNotFoundException();
         }
         return new HandoverBriefingResponse(today,
@@ -169,7 +169,7 @@ public class HandoverBriefingService {
     private HandoverBriefingResponse toResponse(HandoverBriefing briefing) {
         return new HandoverBriefingResponse(
                 briefing.getBriefingDate(),
-                briefing.getSummary()
+                HandoverBriefingSummary.forDisplay(briefing.getSummary())
         );
     }
 }
