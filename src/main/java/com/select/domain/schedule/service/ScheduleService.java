@@ -1,5 +1,8 @@
-package com.select.domain.schedule;
+package com.select.domain.schedule.service;
 
+import com.select.domain.schedule.dto.request.ScheduleCreateRequest;
+import com.select.domain.schedule.dto.response.ScheduleResponse;
+import com.select.domain.schedule.repository.ScheduleRepository;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.care.exception.CareRecordException;
@@ -33,7 +36,7 @@ public class ScheduleService {
     }
 
     @Transactional(propagation = Propagation.NEVER)
-    public ScheduleRepository.Schedule create(Long babyId, Long userId, ScheduleController.CreateRequest request) {
+    public ScheduleResponse create(Long babyId, Long userId, ScheduleCreateRequest request) {
         LocalDate date = date(request.scheduledDate());
         LocalTime time;
         try {
@@ -49,7 +52,7 @@ public class ScheduleService {
     }
 
     @Transactional(readOnly = true)
-    public List<ScheduleRepository.Schedule> list(Long babyId, Long userId, String from, String to) {
+    public List<ScheduleResponse> list(Long babyId, Long userId, String from, String to) {
         LocalDate start = date(from), end = date(to);
         if (start.isAfter(end)) throw invalid();
         requireMember(userId, babyId, "CARE_READ", false);

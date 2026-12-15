@@ -1,10 +1,10 @@
-package com.select.domain.schedule;
+package com.select.domain.schedule.controller;
 
+import com.select.domain.schedule.dto.request.ScheduleCreateRequest;
+import com.select.domain.schedule.dto.response.ScheduleResponse;
+import com.select.domain.schedule.service.ScheduleService;
 import com.select.global.response.ApiResponse;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -18,20 +18,15 @@ public class ScheduleController {
 
     public ScheduleController(ScheduleService service) { this.service = service; }
 
-    public record CreateRequest(@NotBlank @Size(max = 100) String title,
-            @NotBlank @Pattern(regexp = "\\d{4}-\\d{2}-\\d{2}") String scheduledDate,
-            @NotBlank @Pattern(regexp = "\\d{2}:\\d{2}") String scheduledTime,
-            @Size(max = 500) String memo) {}
-
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<ScheduleRepository.Schedule> create(@PathVariable Long babyId,
-            @AuthenticationPrincipal String userId, @Valid @RequestBody CreateRequest request) {
+    public ApiResponse<ScheduleResponse> create(@PathVariable Long babyId,
+            @AuthenticationPrincipal String userId, @Valid @RequestBody ScheduleCreateRequest request) {
         return ApiResponse.success("일정을 등록했습니다.", service.create(babyId, Long.valueOf(userId), request));
     }
 
     @GetMapping
-    public ApiResponse<List<ScheduleRepository.Schedule>> list(@PathVariable Long babyId,
+    public ApiResponse<List<ScheduleResponse>> list(@PathVariable Long babyId,
             @AuthenticationPrincipal String userId, @RequestParam String from, @RequestParam String to) {
         return ApiResponse.success("일정을 조회했습니다.", service.list(babyId, Long.valueOf(userId), from, to));
     }
