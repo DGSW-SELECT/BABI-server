@@ -81,13 +81,13 @@ class GrowthServiceImplRequestTest {
     }
 
     @Test
-    void createGrowth_fail_whenMeasuredDateIsFuture() {
+    void createGrowth_fail_whenMeasuredDateIsMissing() {
         // given
         GrowthRecordCreateRequest request = new GrowthRecordCreateRequest(
-                LocalDate.now().plusDays(1),
+                null,
                 new BigDecimal("72.50"),
                 new BigDecimal("9.25"),
-                "미래 날짜 테스트"
+                "측정일 누락 테스트"
         );
 
         // when

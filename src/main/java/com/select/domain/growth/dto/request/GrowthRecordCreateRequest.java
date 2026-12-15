@@ -8,7 +8,6 @@ import java.time.LocalDate;
 public record GrowthRecordCreateRequest(
 
         @NotNull
-        @PastOrPresent(message = "측정일은 오늘 또는 과거 날짜만 가능합니다.")
         LocalDate measuredDate,
 
         @DecimalMin("0.01")
