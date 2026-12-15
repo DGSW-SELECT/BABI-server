@@ -50,7 +50,7 @@ public class HandoverBriefingController {
 
     @GetMapping("/latest")
     @Operation(summary = "최신 인수인계 브리핑 조회",
-            description = "전달 이력이 없고 육아 기록 조회 권한도 있으면 오늘의 기록을 미리 보여 줍니다. AI 호출이나 저장은 하지 않습니다.")
+            description = "오늘 전달본이 없으면 권한에 따라 오늘 기록을 미리 보여 줍니다. 이전 전달본은 날짜를 표시하며, 조회 시 AI 호출이나 저장은 하지 않습니다.")
     public ApiResponse<HandoverBriefingResponse> getLatestBriefing(
             @PathVariable Long babyId,
             @RequestAttribute("userId") String userId

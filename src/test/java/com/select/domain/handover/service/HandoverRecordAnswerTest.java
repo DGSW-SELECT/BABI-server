@@ -25,6 +25,7 @@ class HandoverRecordAnswerTest {
             지금 자고 있어? | 진행 중인 수면 기록은 1건입니다.
             오늘 몇 시간 잤나요? | 오늘 완료된 수면 2회의 합계는 1시간 35분입니다. 진행 중인 수면 기록은 1건입니다.
             수면 기록 | 오늘 완료된 수면 2회의 합계는 1시간 35분입니다. 진행 중인 수면 기록은 1건입니다.
+            오늘 체온 몇 번 측정했어? | 오늘 체온을 2회 측정했습니다.
             체온 평균 알려줘 | 오늘 평균 체온은 36.7°C입니다.
             최고 체온이 몇 도였어? | 오늘 최고 체온은 36.8°C입니다.
             최저 체온은? | 오늘 최저 체온은 36.5°C입니다.
@@ -61,6 +62,7 @@ class HandoverRecordAnswerTest {
     void missingCategoriesAreNotReportedAsZeroOrNormal() {
         var onlyFeedings = new DailyReportFacts(DATE, 2, 2, 180, 0, 0, 0, 0, null, null, null, 0, 0);
 
+        assertEquals("오늘 체온 기록이 없습니다.", answer("체온 몇 번 쟀어?", onlyFeedings));
         assertEquals("오늘 수면 기록이 없습니다. 오늘 체온 기록이 없습니다. 오늘 기저귀 교체 기록이 없습니다. 오늘 울음 기록이 없습니다.",
                 answer("수면, 최고 체온, 체온 평균, 기저귀, 울음", onlyFeedings));
     }

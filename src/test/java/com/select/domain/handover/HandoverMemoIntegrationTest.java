@@ -84,6 +84,9 @@ class HandoverMemoIntegrationTest {
         assertEquals(saved.getContent(), data.path("content").asString());
         assertFalse(data.has("authorMemberId"));
         assertNotNull(saved.getCreatedAt());
+        var latest = getLatest(babyId, token(ownerId));
+        assertStatus(200, latest);
+        assertEquals(data, mapper.readTree(latest.body()).path("data"));
     }
 
     @Test
@@ -113,6 +116,26 @@ class HandoverMemoIntegrationTest {
                 babyId, ownerMemberId, "읽기 전용 메모", LocalDateTime.of(2026, 11, 17, 10, 0)));
 
         assertStatus(200, getLatest(babyId, token(viewerId)));
+    }
+
+    @Test
+    void newerBriefingSupersedesTheOldMemoWithoutDeletingIt() throws Exception {
+        LocalDateTime at = LocalDateTime.of(2026, 12, 14, 9, 0);
+        var old = memos.saveAndFlush(new HandoverMemo(babyId, ownerMemberId, "이전 메모", at.minusSeconds(1)));
+        jdbc.update("""
+                INSERT INTO handoff_briefings(baby_id,briefing_date,summary,status,generated_at)
+                VALUES (?,?,'새 전달본','COMPLETED',?)
+                """, babyId, at.toLocalDate(), at);
+
+        var response = getLatest(babyId, token(ownerId));
+        assertStatus(404, response);
+        assertEquals("HANDOVER_MEMO_NOT_FOUND", mapper.readTree(response.body()).path("error").path("code").asString());
+        assertTrue(memos.existsById(old.getId()));
+
+        memos.saveAndFlush(new HandoverMemo(babyId, ownerMemberId, "이번 메모", at));
+        var latest = getLatest(babyId, token(ownerId));
+        assertStatus(200, latest);
+        assertEquals("이번 메모", mapper.readTree(latest.body()).path("data").path("content").asString());
     }
 
     @Test
@@ -227,6 +250,34 @@ class HandoverMemoIntegrationTest {
         long before = memos.count();
         assertStatus(400, post(babyId, token(ownerId), body));
         assertEquals(before, memos.count());
+    }
+
+    @Test
+    void invisibleMemoDoesNotReplaceTheLatestVisibleMemo() throws Exception {
+        String visible = "식탁 위에 물병을 두었습니다.";
+        assertStatus(200, post(babyId, token(ownerId), mapper.writeValueAsString(Map.of("content", visible))));
+        long before = memos.count();
+
+        for (String blank : java.util.List.of("\u200B", "\u00A0", "\uFEFF", "\u200D", "\u3164",
+                "\u115F\u1160\uFFA0", "\u2800", "\uFE0F", " \u2060\u202F\u3000\t")) {
+            var response = post(babyId, token(ownerId), mapper.writeValueAsString(Map.of("content", blank)));
+            assertStatus(400, response);
+            assertEquals("VALIDATION_ERROR", mapper.readTree(response.body()).path("error").path("code").asString());
+        }
+        assertEquals(before, memos.count());
+        var latest = getLatest(babyId, token(ownerId));
+        assertStatus(200, latest);
+        assertEquals(visible, mapper.readTree(latest.body()).path("data").path("content").asString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"🍼", "👩‍👧", "기저귀\u00A0준비 완료 ✅", "!"})
+    void preservesVisibleMemoIncludingEmoji(String content) throws Exception {
+        var response = post(babyId, token(ownerId), mapper.writeValueAsString(Map.of("content", content)));
+        assertStatus(200, response);
+        var latest = getLatest(babyId, token(ownerId));
+        assertStatus(200, latest);
+        assertEquals(content, mapper.readTree(latest.body()).path("data").path("content").asString());
     }
 
     @Test

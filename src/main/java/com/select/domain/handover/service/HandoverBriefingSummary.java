@@ -1,7 +1,10 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.report.dto.response.DailyReportFacts;
 
+import java.text.Normalizer;
+import java.time.LocalDate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -14,6 +17,10 @@ final class HandoverBriefingSummary {
 
     private static final Pattern OLD_DIAPER_CARD = Pattern.compile("^\\h*(?:[-*•]\\h*)?기저귀\\h*[:：]");
     private static final Pattern DISPLAY_CARD = Pattern.compile("^(울음|수면|체온|수유):");
+
+    private static final Pattern QUANTITY = Pattern.compile(
+            "\\p{N}|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|[영공일이삼사오육칠팔구십백천]{1,8})"
+                    + "(?:회|(?<!이)번|건|시간|분간|밀리리터|밀리|도씨|차례)");
 
     private HandoverBriefingSummary() {
     }
@@ -30,6 +37,27 @@ final class HandoverBriefingSummary {
                 "수면: " + sleep(facts),
                 "체온: " + temperature(facts),
                 "수유: " + feeding(facts));
+    }
+
+    // 수치는 서버가 만든 카드와 항목별 답변에서만 제공한다.
+    static void validateNarrative(String text, DailyReportFacts facts) {
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replaceAll("[\\p{Z}\\s\\p{Cf}]", "");
+        if (normalized.contains("기저귀") || QUANTITY.matcher(normalized).find()
+                || (facts.feedingCount() == 0 && normalized.contains("수유"))
+                || (facts.cryCount() == 0 && normalized.contains("울음"))
+                || (facts.temperatureCount() == 0 && normalized.contains("체온"))
+                || (facts.completedSleepCount() + facts.ongoingSleepCount() == 0 && normalized.contains("수면"))) {
+            throw new HandoverBriefingGenerationException();
+        }
+    }
+
+    static String previousDelivery(LocalDate date, String summary) {
+        // 일부 화면은 전체 본문과 별개로 항목별 줄만 추출한다.
+        String dated = forDisplay(summary).lines()
+                .map(line -> line.replaceFirst("^(\\h*(?:[-+*•]\\h*)?(?:울음|수면|체온|수유)[:：])\\h*",
+                        "$1 [" + date + "] "))
+                .collect(Collectors.joining("\n"));
+        return "이전 전달 내용 · " + date + "\n" + dated;
     }
 
     // 과거 전달본은 원본을 보존하고, 당시 저장된 카드만으로 표시 내용을 구성한다.

@@ -154,8 +154,9 @@ class OpenAiHandoverBriefingGeneratorTest {
 
         var request = mapper.readTree(requestBody.get());
         assertTrue(request.path("instructions").asString().contains(focus));
-        assertEquals(mapper.readTree(mapper.writeValueAsString(facts())),
-                mapper.readTree(request.path("input").asString()));
+        var expected = (tools.jackson.databind.node.ObjectNode) mapper.readTree(mapper.writeValueAsString(facts()));
+        expected.remove("diaperCount");
+        assertEquals(expected, mapper.readTree(request.path("input").asString()));
         assertFalse(request.path("store").asBoolean());
         assertEquals(800, request.path("max_output_tokens").asInt());
         assertEquals(1, calls.get());

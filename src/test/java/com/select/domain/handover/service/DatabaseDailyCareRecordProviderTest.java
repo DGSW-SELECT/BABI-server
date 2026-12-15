@@ -1,7 +1,7 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.handover.repository.HandoverStatisticsRepository;
 import com.select.domain.report.dto.response.DailyReportFacts;
-import com.select.domain.report.repository.DailyReportStatisticsRepository;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -15,7 +15,7 @@ class DatabaseDailyCareRecordProviderTest {
 
     @Test
     void loadsSelectedBabysFactsForRequestedDate() {
-        DailyReportStatisticsRepository repository = mock(DailyReportStatisticsRepository.class);
+        HandoverStatisticsRepository repository = mock(HandoverStatisticsRepository.class);
         DatabaseDailyCareRecordProvider provider = new DatabaseDailyCareRecordProvider(repository);
         LocalDate date = LocalDate.of(2026, 11, 17);
         DailyReportFacts facts = new DailyReportFacts(date, 1, 1, 120,

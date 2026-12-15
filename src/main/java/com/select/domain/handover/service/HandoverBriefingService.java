@@ -74,6 +74,7 @@ public class HandoverBriefingService {
         String finalLine;
         try {
             finalLine = handoverBriefingGenerator.generate(facts);
+            HandoverBriefingSummary.validateNarrative(finalLine, facts);
         } catch (RuntimeException e) {
             throw new HandoverBriefingGenerationException(e);
         }
@@ -85,7 +86,7 @@ public class HandoverBriefingService {
             babyRepository.findByIdForUpdate(babyId)
                     .orElseThrow(() -> new AccessDeniedException("브리핑 생성 권한이 없습니다."));
             requireWriteAccess(userId, babyId);
-            LocalDateTime generatedAt = LocalDateTime.now(SEOUL_ZONE);
+            LocalDateTime generatedAt = LocalDateTime.now(SEOUL_ZONE).withNano(0);
             HandoverBriefing briefing = handoverBriefingRepository.save(new HandoverBriefing(
                     today.atStartOfDay(), generatedAt, "COMPLETED", babyId, today, summary, generatedAt));
             return toResponse(briefing);
@@ -95,23 +96,24 @@ public class HandoverBriefingService {
     @Transactional(readOnly = true)
     public HandoverBriefingResponse getLatestBriefing(Long userId, Long babyId) {
         requireReadAccess(userId, babyId);
-        return handoverBriefingRepository.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId)
-                .map(this::toResponse)
-                .orElseGet(() -> previewToday(userId, babyId));
-    }
-
-    private HandoverBriefingResponse previewToday(Long userId, Long babyId) {
-        // 저장된 브리핑을 읽는 권한만으로 원본 육아 기록까지 조회할 수는 없다.
-        if (!canReadHandoverAndCare(userId, babyId)) {
-            throw new HandoverBriefingNotFoundException();
-        }
         LocalDate today = LocalDate.now(SEOUL_ZONE);
-        DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, today);
-        if (!HandoverBriefingSummary.hasCardRecords(facts)) {
-            throw new HandoverBriefingNotFoundException();
+        var latest = handoverBriefingRepository.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId);
+        if (latest.isPresent() && today.equals(latest.get().getBriefingDate())) {
+            return toResponse(latest.get());
         }
-        return new HandoverBriefingResponse(today,
-                "오늘 기록 미리보기 · 아직 전달된 브리핑이 없습니다.\n" + HandoverBriefingSummary.cardLines(facts));
+
+        // 인수인계만 볼 수 있는 보호자에게는 원본 기록을 조회하지 않는다.
+        if (canReadHandoverAndCare(userId, babyId)) {
+            DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, today);
+            if (HandoverBriefingSummary.hasCardRecords(facts)) {
+                return new HandoverBriefingResponse(today,
+                        "오늘 기록 미리보기 · 아직 전달된 브리핑이 없습니다.\n" + HandoverBriefingSummary.cardLines(facts));
+            }
+        }
+
+        HandoverBriefing saved = latest.orElseThrow(HandoverBriefingNotFoundException::new);
+        return new HandoverBriefingResponse(saved.getBriefingDate(),
+                HandoverBriefingSummary.previousDelivery(saved.getBriefingDate(), saved.getSummary()));
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -121,22 +123,28 @@ public class HandoverBriefingService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
         rateLimiter.checkQuestion(babyId, userId);
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
+        boolean overview = topics.contains(Focus.OVERVIEW);
+        List<Focus> metrics = topics.stream().filter(topic -> topic != Focus.OVERVIEW).toList();
         DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, recordDate);
-        if (!facts.hasRecords()) {
+        boolean hasCards = HandoverBriefingSummary.hasCardRecords(facts);
+        if (!facts.hasRecords() || (overview && !hasCards && !topics.contains(Focus.DIAPERS))) {
             throw new NoDailyCareRecordException();
         }
-
-        String answer = topics.contains(Focus.OVERVIEW)
-                ? answerOverview(facts, topics)
-                : HandoverRecordAnswer.format(topics, facts);
+        String answer = HandoverRecordAnswer.format(metrics, facts);
+        if (overview && hasCards) {
+            String summary = answerOverview(facts);
+            answer = answer.isEmpty() ? summary : summary + "\n" + answer;
+        }
         // 통계 조회나 요약 생성 중에 보호자 권한이 철회될 수 있다.
         requireQuestionAccess(userId, babyId);
         return new HandoverQuestionResponse(recordDate, answer);
     }
 
-    private String answerOverview(DailyReportFacts facts, List<Focus> topics) {
+    private String answerOverview(DailyReportFacts facts) {
         try {
-            return handoverBriefingGenerator.answer(facts, HandoverQuestionFocus.describe(topics));
+            String text = handoverBriefingGenerator.answer(facts, HandoverQuestionFocus.describe(List.of(Focus.OVERVIEW)));
+            HandoverBriefingSummary.validateNarrative(text, facts);
+            return HandoverBriefingSummary.cardLines(facts) + "\n" + text;
         } catch (HandoverBriefingGenerationException exception) {
             throw new BusinessException(ErrorCode.HANDOVER_QUESTION_UNAVAILABLE);
         }

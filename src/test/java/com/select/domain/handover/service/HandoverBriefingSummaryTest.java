@@ -1,17 +1,35 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.LocalDate;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HandoverBriefingSummaryTest {
 
     private static final LocalDate DATE = LocalDate.of(2026, 12, 14);
+
+    @ParameterizedTest
+    @ValueSource(strings = {"수유 ９회", "수유를 두\u200B 번 했습니다.", "수유량 삼백 밀리리터", "기저귀 교체", "체온 기록이 있습니다."})
+    void rejectsUnverifiedAmountsAndUnrecordedCategories(String text) {
+        var facts = new DailyReportFacts(DATE, 1, 1, 83, 0, 0, 0, 0, null, null, null, 0, 0);
+        assertThrows(HandoverBriefingGenerationException.class,
+                () -> HandoverBriefingSummary.validateNarrative(text, facts));
+    }
+
+    @Test
+    void allowsOrdinaryWordsThatLookLikeCounts() {
+        var facts = new DailyReportFacts(DATE, 1, 1, 83, 0, 0, 0, 0, null, null, null, 0, 0);
+        assertDoesNotThrow(() -> HandoverBriefingSummary.validateNarrative("이번 수유 기록을 확인했어요.", facts));
+    }
 
     @Test
     void showsFourLabelsEvenWhenOnlyCryingWasRecorded() {

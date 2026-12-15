@@ -219,15 +219,44 @@ class HandoverBriefingIntegrationTest {
         LocalDate yesterday = LocalDate.now(SEOUL_ZONE).minusDays(1);
         String stored = "수유: 2회 · 총 240mL\n기저귀: 1회\n한 줄 정리: 수유와 기저귀 기록이 있습니다.";
         insertBriefing(yesterday, yesterday.atTime(18, 0), stored);
-        insertFeeding(babyId, yesterday.plusDays(1).atTime(9, 0), 100);
 
         var latest = request("GET", briefingUrl() + "/latest", readerId);
 
         assertStatus(200, latest);
         var data = mapper.readTree(latest.body()).path("data");
         assertEquals(yesterday.toString(), data.path("briefingDate").asString());
-        assertEquals("수유: 2회 · 총 240mL\n한 줄 정리: 수유 2회 · 총 240mL", data.path("summary").asString());
+        assertEquals("이전 전달 내용 · " + yesterday + "\n수유: [" + yesterday + "] 2회 · 총 240mL\n한 줄 정리: 수유 2회 · 총 240mL",
+                data.path("summary").asString());
         assertEquals(stored, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
+    void todayPreviewTakesPriorityOverOlderDeliveryOnlyForCareReaders() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDate yesterday = today.minusDays(1);
+        String saved = "수유: 2회 · 총 150mL\n한 줄 정리: 수유 기록이 있습니다.";
+        insertBriefing(yesterday, yesterday.atTime(18, 0), saved);
+        insertFeeding(babyId, today.atTime(9, 0), 99);
+
+        var latest = request("GET", briefingUrl() + "/latest", readerId);
+        assertStatus(200, latest);
+        var data = mapper.readTree(latest.body()).path("data");
+        assertEquals(today.toString(), data.path("briefingDate").asString());
+        assertTrue(data.path("summary").asString().contains("수유: 1회 · 총 99mL"));
+        assertFalse(data.path("summary").asString().contains("150mL"));
+
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+        var restricted = request("GET", briefingUrl() + "/latest", readerId);
+        assertStatus(200, restricted);
+        var historical = mapper.readTree(restricted.body()).path("data");
+        assertEquals(yesterday.toString(), historical.path("briefingDate").asString());
+        assertFalse(historical.path("summary").asString().contains("99mL"));
+        assertTrue(historical.path("summary").asString().contains("150mL"));
+        assertEquals(saved, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
         verifyNoInteractions(generator, rateLimiter);
     }
 
@@ -366,28 +395,58 @@ class HandoverBriefingIntegrationTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            하루 기록을 정리해 주세요 | 오늘 기록의 항목별 요약
-            오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 수유 기록 횟수, 오늘 기록의 항목별 요약
+            하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
+            오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.
+            오늘 체온 몇 번 쟀어? 그리고 하루 기록을 정리해 주세요 | 오늘 체온 기록이 없습니다.
+            기저귀 몇 번 갈았어? 그리고 하루 기록을 정리해 주세요 | 오늘 기저귀 교체 기록은 1회입니다.
             """)
-    void overviewUsesOnlyTodaysFactsOutsideATransaction(String question, String focus) throws Exception {
+    void overviewUsesOnlyTodaysFactsOutsideATransaction(String question, String expectedEnd) throws Exception {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         insertFeedingsAcrossBabiesAndDates(today);
+        insertDiaper(today.atTime(9, 0));
         doAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            return "오늘 수유량은 총 120ml입니다.";
+            return "오늘 수유 기록이 있습니다.";
         }).when(generator).answer(any(), anyString());
 
         var response = ask(readerId, mapper.writeValueAsString(Map.of("question", question)));
 
         assertStatus(200, response);
-        assertEquals("오늘 수유량은 총 120ml입니다.", mapper.readTree(response.body()).path("data").path("answer").asString());
+        String answer = mapper.readTree(response.body()).path("data").path("answer").asString();
+        assertTrue(answer.contains("수유: 1회 · 총 120mL"));
+        assertTrue(answer.endsWith(expectedEnd), answer);
+        assertEquals(question.contains("기저귀"), answer.contains("기저귀"));
         ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
-        verify(generator).answer(facts.capture(), eq(focus));
+        verify(generator).answer(facts.capture(), eq("오늘 기록의 항목별 요약"));
         assertEquals(1L, facts.getValue().feedingCount());
         assertEquals(120L, facts.getValue().totalFeedingMl());
         assertEquals(today, facts.getValue().date());
         verify(rateLimiter).checkQuestion(babyId, readerId);
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void onlyDiapersCannotTriggerAnAiOverview() throws Exception {
+        insertDiaper(LocalDate.now(SEOUL_ZONE).atTime(8, 0));
+        var response = ask(ownerId, OVERVIEW_QUESTION);
+        assertStatus(404, response);
+        assertEquals("NO_DAILY_CARE_RECORD", mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void rejectsUnverifiedQuantitiesForBothBriefingAndOverview() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(10, 0), 83);
+        when(generator.generate(any())).thenReturn("한 줄 정리: 오늘 수유는 9회, 총 999mL입니다.");
+        when(generator.answer(any(), anyString())).thenReturn("오늘 수유는 아홉 번입니다.");
+
+        var response = request("POST", briefingUrl(), ownerId);
+        assertStatus(503, response);
+        assertEquals("HANDOVER_BRIEFING_GENERATION_FAILED", mapper.readTree(response.body()).path("error").path("code").asString());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+        var answer = ask(readerId, OVERVIEW_QUESTION);
+        assertStatus(503, answer);
+        assertEquals("HANDOVER_QUESTION_UNAVAILABLE", mapper.readTree(answer.body()).path("error").path("code").asString());
     }
 
     @Test
