@@ -24,10 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -38,7 +35,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -70,16 +66,6 @@ class HandoverBriefingIntegrationTest {
     private static final String FEEDING_COUNT_QUESTION = "{\"question\":\"오늘 총 몇 번 수유했어?\"}";
     private static final String OVERVIEW_QUESTION = "{\"question\":\"하루 기록을 정리해 주세요\"}";
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class TestTime {
-        @Bean
-        @Primary
-        Clock handoverTestClock() {
-            // 새벽에 테스트해도 오늘 오전의 수면은 완료된 기록으로 검증한다.
-            return Clock.fixed(LocalDate.now(SEOUL_ZONE).atTime(12, 0).atZone(SEOUL_ZONE).toInstant(), SEOUL_ZONE);
-        }
-    }
 
     @LocalServerPort private int port;
     @Autowired private UserRepository users;
@@ -411,7 +397,7 @@ class HandoverBriefingIntegrationTest {
     @CsvSource(delimiter = '|', textBlock = """
             하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
             오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.
-            오늘 분유량 그리고 하루 기록을 정리해 주세요 | 오늘 분유 1회의 합계는 120mL입니다.
+            오늘 체온 몇 번 쟀어? 그리고 하루 기록을 정리해 주세요 | 오늘 체온 기록이 없습니다.
             기저귀 몇 번 갈았어? 그리고 하루 기록을 정리해 주세요 | 오늘 기저귀 교체 기록은 1회입니다.
             """)
     void overviewUsesOnlyTodaysFactsOutsideATransaction(String question, String expectedEnd) throws Exception {
@@ -461,44 +447,6 @@ class HandoverBriefingIntegrationTest {
         var answer = ask(readerId, OVERVIEW_QUESTION);
         assertStatus(503, answer);
         assertEquals("HANDOVER_QUESTION_UNAVAILABLE", mapper.readTree(answer.body()).path("error").path("code").asString());
-    }
-
-    @Test
-    void feedingTypesAreNotTreatedAsOverallTotals() throws Exception {
-        LocalDate today = LocalDate.now(SEOUL_ZONE);
-        insertFeeding(babyId, today.atStartOfDay(), 80);
-        jdbc.update("INSERT INTO feeding_records(baby_id,feeding_type,amount_ml,occurred_at) VALUES (?,'BREAST_MILK',100,?)",
-                babyId, Timestamp.valueOf(today.atTime(1, 0)));
-        var response = ask(readerId, "{\"question\":\"오늘 분유 몇 ml 먹었어?\"}");
-        assertStatus(200, response);
-        assertEquals("오늘 분유 1회의 합계는 80mL입니다.", mapper.readTree(response.body()).path("data").path("answer").asString());
-        var combined = ask(readerId, "{\"question\":\"모유량, 분유량, 전체 수유량\"}");
-        assertStatus(200, combined);
-        String answer = mapper.readTree(combined.body()).path("data").path("answer").asString();
-        assertTrue(answer.contains("모유 1회의 합계는 100mL"), answer);
-        assertTrue(answer.contains("분유 1회의 합계는 80mL"), answer);
-        assertTrue(answer.contains("전체 수유 2회의 합계는 180mL"), answer);
-        verifyNoInteractions(generator);
-    }
-
-    @Test
-    void combinesOverlappingSleepAndExcludesFutureStartsForCardsAndQuestions() throws Exception {
-        LocalDateTime day = LocalDate.now(SEOUL_ZONE).atStartOfDay();
-        jdbc.update("""
-                INSERT INTO sleep_records(baby_id,sleep_start_at,sleep_end_at) VALUES
-                (?,?,?),(?,?,?),(?,?,?),(?,?,NULL)
-                """, babyId, day, day.plusSeconds(40),
-                babyId, day.plusSeconds(20), day.plusSeconds(50),
-                babyId, day.plusHours(1), day.plusHours(1).plusSeconds(40),
-                babyId, day.plusHours(23));
-        var preview = request("GET", briefingUrl() + "/latest", readerId);
-        assertStatus(200, preview);
-        String summary = mapper.readTree(preview.body()).path("data").path("summary").asString();
-        assertTrue(summary.contains("수면: 3회 · 1분\n"), summary);
-        var answer = ask(readerId, "{\"question\":\"얼마나 잤어?\"}");
-        assertStatus(200, answer);
-        assertEquals("오늘 완료된 수면 3회의 합계는 1분입니다.", mapper.readTree(answer.body()).path("data").path("answer").asString());
-        verifyNoInteractions(generator);
     }
 
     @Test

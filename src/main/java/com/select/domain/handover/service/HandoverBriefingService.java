@@ -1,7 +1,6 @@
 package com.select.domain.handover.service;
 
 import com.select.domain.baby.entity.BabyFeature;
-import com.select.domain.care.entity.FeedingType;
 import com.select.domain.handover.dto.response.HandoverBriefingResponse;
 import com.select.domain.handover.dto.response.HandoverQuestionResponse;
 import com.select.domain.handover.entity.HandoverBriefing;
@@ -25,9 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 
 @Service
 public class HandoverBriefingService {
@@ -41,7 +38,6 @@ public class HandoverBriefingService {
     private final BabyRepository babyRepository;
     private final HandoverBriefingRateLimiter rateLimiter;
     private final TransactionTemplate transactions;
-    private final TransactionTemplate readTransactions;
 
     public HandoverBriefingService(
             HandoverBriefingRepository handoverBriefingRepository,
@@ -59,8 +55,6 @@ public class HandoverBriefingService {
         this.babyRepository = babyRepository;
         this.rateLimiter = rateLimiter;
         this.transactions = new TransactionTemplate(transactionManager);
-        this.readTransactions = new TransactionTemplate(transactionManager);
-        this.readTransactions.setReadOnly(true);
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -131,14 +125,12 @@ public class HandoverBriefingService {
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
         boolean overview = topics.contains(Focus.OVERVIEW);
         List<Focus> metrics = topics.stream().filter(topic -> topic != Focus.OVERVIEW).toList();
-        // 전체 수유량과 종류별 합계는 같은 시점의 기록을 읽고, AI 호출 전에 DB 연결을 반납한다.
-        QuestionFacts snapshot = readTransactions.execute(status -> loadQuestionFacts(babyId, recordDate, metrics));
-        DailyReportFacts facts = snapshot.all();
+        DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, recordDate);
         boolean hasCards = HandoverBriefingSummary.hasCardRecords(facts);
         if (!facts.hasRecords() || (overview && !hasCards && !topics.contains(Focus.DIAPERS))) {
             throw new NoDailyCareRecordException();
         }
-        String answer = HandoverRecordAnswer.format(metrics, facts, snapshot.byType());
+        String answer = HandoverRecordAnswer.format(metrics, facts);
         if (overview && hasCards) {
             String summary = answerOverview(facts);
             answer = answer.isEmpty() ? summary : summary + "\n" + answer;
@@ -146,20 +138,6 @@ public class HandoverBriefingService {
         // 통계 조회나 요약 생성 중에 보호자 권한이 철회될 수 있다.
         requireQuestionAccess(userId, babyId);
         return new HandoverQuestionResponse(recordDate, answer);
-    }
-
-    private record QuestionFacts(DailyReportFacts all, Map<FeedingType, DailyReportFacts> byType) {
-    }
-
-    private QuestionFacts loadQuestionFacts(Long babyId, LocalDate date, List<Focus> metrics) {
-        DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, date);
-        var byType = new EnumMap<FeedingType, DailyReportFacts>(FeedingType.class);
-        for (Focus topic : metrics) {
-            if (topic.feedingType() != null) {
-                byType.computeIfAbsent(topic.feedingType(), type -> dailyCareRecordProvider.findFeeding(babyId, date, type));
-            }
-        }
-        return new QuestionFacts(facts, byType);
     }
 
     private String answerOverview(DailyReportFacts facts) {

@@ -1,13 +1,9 @@
 package com.select.domain.handover.repository;
 
-import com.select.domain.care.entity.FeedingType;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Repository;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,12 +17,17 @@ public class HandoverStatisticsRepository {
         this.jdbc = jdbc;
     }
 
-    public DailyReportFacts findDailyFacts(Long babyId, LocalDate date, LocalDateTime now) {
+    public DailyReportFacts findDailyFacts(Long babyId, LocalDate date) {
         // DATETIME은 육아 기록 저장과 같은 LocalDateTime으로 비교한다. Timestamp는 JDBC 시간대에 따라 자정이 이동한다.
         LocalDateTime start = date.atStartOfDay();
         LocalDateTime end = date.plusDays(1).atStartOfDay();
-        DailyReportFacts feeding = findFeeding(babyId, date, null);
-        SleepTotals sleep = findSleep(babyId, date, now);
+        var feeding = jdbc.queryForObject("""
+                SELECT COUNT(*), COUNT(amount_ml), COALESCE(SUM(amount_ml), 0)
+                FROM feeding_records
+                WHERE baby_id = ? AND occurred_at >= ? AND occurred_at < ?
+                """, (rs, row) -> new FeedingTotals(rs.getLong(1), rs.getLong(2), rs.getLong(3)),
+                babyId, start, end);
+        var sleep = findSleep(babyId, start, end);
         return jdbc.queryForObject("""
                 SELECT COUNT(*) AS measurements, AVG(temperature_celsius) AS average_celsius,
                        MIN(temperature_celsius) AS min_celsius, MAX(temperature_celsius) AS max_celsius,
@@ -45,58 +46,33 @@ public class HandoverStatisticsRepository {
                 babyId, start, end, babyId, start, end, babyId, start, end);
     }
 
-    public DailyReportFacts findFeeding(Long babyId, LocalDate date, FeedingType type) {
-        String filter = type == null ? null : type.name();
-        return jdbc.queryForObject("""
-                SELECT COUNT(*), COUNT(amount_ml), COALESCE(SUM(amount_ml), 0)
-                FROM feeding_records
-                WHERE baby_id = ? AND occurred_at >= ? AND occurred_at < ?
-                  AND (? IS NULL OR feeding_type = ?)
-                """, (rs, row) -> new DailyReportFacts(date, rs.getLong(1), rs.getLong(2), rs.getLong(3),
-                        0, 0, 0, 0, null, null, null, 0, 0),
-                babyId, date.atStartOfDay(), date.plusDays(1).atStartOfDay(), filter, filter);
-    }
-
-    private SleepTotals findSleep(Long babyId, LocalDate date, LocalDateTime now) {
-        LocalDateTime start = date.atStartOfDay();
-        LocalDateTime end = date.plusDays(1).atStartOfDay();
-        ResultSetExtractor<SleepTotals> totals = rs -> summarizeSleep(rs, start, end, now);
+    private SleepTotals findSleep(Long babyId, LocalDateTime start, LocalDateTime end) {
         return jdbc.query("""
                 SELECT sleep_start_at, sleep_end_at
                 FROM sleep_records
-                WHERE baby_id = ? AND sleep_start_at < ? AND sleep_start_at <= ?
+                WHERE baby_id = ? AND sleep_start_at < ?
                   AND (sleep_end_at IS NULL OR sleep_end_at > ?)
-                ORDER BY sleep_start_at
-                """, totals, babyId, end, now, start);
+                """, rs -> {
+            long completed = 0;
+            long ongoing = 0;
+            long minutes = 0;
+            while (rs.next()) {
+                LocalDateTime to = rs.getObject("sleep_end_at", LocalDateTime.class);
+                if (to == null) {
+                    ongoing++;
+                    continue;
+                }
+                // 기존 육아 기록과 동일하게 당일 구간을 기록별로 분 단위로 계산한다.
+                LocalDateTime from = rs.getObject("sleep_start_at", LocalDateTime.class);
+                Duration duration = Duration.between(from.isBefore(start) ? start : from, to.isAfter(end) ? end : to);
+                completed++;
+                minutes += Math.max(0, duration.toMinutes());
+            }
+            return new SleepTotals(completed, ongoing, minutes);
+        }, babyId, end, start);
     }
 
-    private SleepTotals summarizeSleep(ResultSet rs, LocalDateTime start, LocalDateTime end, LocalDateTime now)
-            throws SQLException {
-        long completed = 0;
-        long ongoing = 0;
-        Duration total = Duration.ZERO;
-        LocalDateTime coveredUntil = start;
-        while (rs.next()) {
-            LocalDateTime to = rs.getObject("sleep_end_at", LocalDateTime.class);
-            if (to == null || to.isAfter(now)) {
-                ongoing++;
-                continue;
-            }
-            completed++;
-            // 기록 건수는 유지하되, 자정 이전이나 앞 기록에 이미 포함된 시간은 더하지 않는다.
-            LocalDateTime from = rs.getObject("sleep_start_at", LocalDateTime.class);
-            if (from.isBefore(coveredUntil)) {
-                from = coveredUntil;
-            }
-            if (to.isAfter(end)) {
-                to = end;
-            }
-            if (to.isAfter(from)) {
-                total = total.plus(Duration.between(from, to));
-                coveredUntil = to;
-            }
-        }
-        return new SleepTotals(completed, ongoing, total.toMinutes());
+    private record FeedingTotals(long feedingCount, long measuredFeedingCount, long totalFeedingMl) {
     }
 
     private record SleepTotals(long completedCount, long ongoingCount, long completedMinutes) {

@@ -93,7 +93,7 @@ final class HandoverBriefingSummary {
             return ongoing == 0 ? NO_RECORD : "진행 중 " + ongoing + "건";
         }
         String duration = facts.completedSleepMinutes() == 0
-                ? "1분 미만" : durationLabel(facts.completedSleepMinutes());
+                ? "회당 1분 미만" : durationLabel(facts.completedSleepMinutes());
         String result = completed + "회 · " + duration;
         return ongoing == 0 ? result : "완료 " + result + " · 진행 중 " + ongoing + "건";
     }

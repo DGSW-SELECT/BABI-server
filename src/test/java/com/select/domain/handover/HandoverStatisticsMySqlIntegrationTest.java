@@ -2,7 +2,6 @@ package com.select.domain.handover;
 
 import com.select.domain.baby.entity.Baby;
 import com.select.domain.baby.repository.BabyRepository;
-import com.select.domain.care.entity.FeedingType;
 import com.select.domain.handover.repository.HandoverStatisticsRepository;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.domain.user.entity.User;
@@ -38,7 +37,7 @@ class HandoverStatisticsMySqlIntegrationTest {
     }
 
     @Test
-    void usesStoredCalendarDayForCardsAndFeedingTypes() {
+    void usesStoredCalendarDayForCards() {
         Long userId = users.saveAndFlush(new User(
                 UUID.randomUUID() + "@example.invalid", "test-only-hash", "보호자")).getId();
         Long babyId = babies.saveAndFlush(Baby.builder().name("테스트 아기")
@@ -64,8 +63,6 @@ class HandoverStatisticsMySqlIntegrationTest {
                 """, babyId, babyId);
 
         assertEquals(new DailyReportFacts(date, 2, 2, 190, 2, 0, 60, 1, 36.5, 36.5, 36.5, 0, 0),
-                statistics.findDailyFacts(babyId, date, date.atTime(23, 59, 59)));
-        assertEquals(80, statistics.findFeeding(babyId, date, FeedingType.FORMULA).totalFeedingMl());
-        assertEquals(110, statistics.findFeeding(babyId, date, FeedingType.BREAST_MILK).totalFeedingMl());
+                statistics.findDailyFacts(babyId, date));
     }
 }
