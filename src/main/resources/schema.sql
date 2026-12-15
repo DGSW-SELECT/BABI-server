@@ -733,7 +733,7 @@ CREATE TABLE IF NOT EXISTS `baby_email_invitations` (
 --   - 활성 구성원이 0명이 된 아기의 데이터를 어떻게 할지 정책 결정
 --       (a) 일정 기간 보관 후 삭제  (b) 즉시 삭제  (c) 계속 보관
 --     삭제한다면 FK 가 NO ACTION 이므로 자식부터 순서대로:
---       baby_permissions -> 각종 *_records, daily_reports, handoff_briefings,
+--       in_app_notifications -> baby_schedules -> baby_permissions -> 각종 *_records, daily_reports, handoff_briefings,
 --       baby_vaccinations, activity_recommendations, family_invitations
 --       -> voice_inputs -> baby_members -> babies
 --   - 음성 파일(voice_inputs.audio_url, cry_records.audio_url)과 transcript 에
@@ -751,7 +751,27 @@ CREATE TABLE IF NOT EXISTS `baby_schedules` (
     `memo` VARCHAR(500) NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_baby_schedule_pair` (`baby_id`, `id`),
     KEY `idx_baby_schedules_range` (`baby_id`, `scheduled_date`, `scheduled_time`, `id`),
     CONSTRAINT `fk_baby_schedules_baby` FOREIGN KEY (`baby_id`) REFERENCES `babies` (`id`),
     CONSTRAINT `fk_baby_schedules_author` FOREIGN KEY (`author_member_id`) REFERENCES `baby_members` (`id`)
+);
+
+CREATE TABLE IF NOT EXISTS `in_app_notifications` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `baby_id` BIGINT NOT NULL,
+    `recipient_member_id` BIGINT NOT NULL,
+    `schedule_id` BIGINT NOT NULL,
+    `event_type` VARCHAR(32) NOT NULL,
+    `created_at` DATETIME NOT NULL,
+    `read_at` DATETIME NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_notification_recipient_schedule` (`recipient_member_id`, `schedule_id`),
+    KEY `idx_notification_inbox` (`baby_id`, `recipient_member_id`, `id`),
+    KEY `idx_notification_unread` (`baby_id`, `recipient_member_id`, `read_at`),
+    KEY `idx_notification_schedule` (`baby_id`, `schedule_id`),
+    CONSTRAINT `fk_notification_recipient` FOREIGN KEY (`baby_id`, `recipient_member_id`)
+        REFERENCES `baby_members` (`baby_id`, `id`),
+    CONSTRAINT `fk_notification_schedule` FOREIGN KEY (`baby_id`, `schedule_id`)
+        REFERENCES `baby_schedules` (`baby_id`, `id`)
 );

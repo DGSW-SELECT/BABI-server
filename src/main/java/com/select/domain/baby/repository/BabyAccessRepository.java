@@ -66,6 +66,19 @@ public class BabyAccessRepository {
                 BabyFeature.legacyPermission(permission)).stream().findFirst();
     }
 
+    public List<Long> findReaderMemberIds(Long babyId, BabyFeature feature) {
+        String permission = feature.readPermission();
+        return jdbcTemplate.query("""
+                SELECT bm.id
+                FROM active_baby_members bm
+                JOIN users u ON u.id = bm.user_id
+                WHERE bm.baby_id = ? AND u.status = 'ACTIVE'
+                """ + ACCESS_CONDITION + " ORDER BY bm.id",
+                (rs, row) -> rs.getLong("id"), babyId, false, permission, null, null,
+                BabyPermission.FEATURES_MANAGED, BabyFeature.legacyMembershipAllows(permission),
+                BabyFeature.legacyPermission(permission));
+    }
+
     public boolean isActiveMember(Long userId, Long babyId) {
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) > 0 FROM active_baby_members bm
