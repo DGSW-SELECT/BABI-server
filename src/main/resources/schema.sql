@@ -740,3 +740,18 @@ CREATE TABLE IF NOT EXISTS `baby_email_invitations` (
 --     개인정보가 담길 수 있으니 보존/파기 범위를 정책에 맞게 결정
 --   - 개인정보 보존 의무 기간 등 법적 요건은 별도 확인 필요
 -- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `baby_schedules` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `baby_id` BIGINT NOT NULL,
+    `author_member_id` BIGINT NOT NULL,
+    `title` VARCHAR(100) NOT NULL,
+    `scheduled_date` DATE NOT NULL,
+    `scheduled_time` TIME NOT NULL,
+    `memo` VARCHAR(500) NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_baby_schedules_range` (`baby_id`, `scheduled_date`, `scheduled_time`, `id`),
+    CONSTRAINT `fk_baby_schedules_baby` FOREIGN KEY (`baby_id`) REFERENCES `babies` (`id`),
+    CONSTRAINT `fk_baby_schedules_author` FOREIGN KEY (`author_member_id`) REFERENCES `baby_members` (`id`)
+);
