@@ -9,6 +9,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
 
@@ -21,7 +22,7 @@ class ScheduleServiceTest {
     private final BabyRepository babies = mock(BabyRepository.class);
     private final ScheduleRepository schedules = mock(ScheduleRepository.class);
     private final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
-    private final ScheduleService service = new ScheduleService(access, babies, schedules, manager);
+    private final ScheduleService service = new ScheduleService(access, babies, schedules, new TransactionTemplate(manager));
     private final ScheduleCreateRequest request = new ScheduleCreateRequest("예약", "2026-12-20", "10:30", null);
 
     @Test

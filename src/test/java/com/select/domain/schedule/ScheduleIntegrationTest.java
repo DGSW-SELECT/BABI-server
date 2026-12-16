@@ -94,6 +94,7 @@ public class ScheduleIntegrationTest {
         for (String body : new String[]{"{}", "{\"title\":\" \",\"scheduledDate\":\"2026-11-08\",\"scheduledTime\":\"10:00\"}",
                 "{\"title\":\"x\",\"scheduledDate\":\"2026-02-30\",\"scheduledTime\":\"10:00\"}",
                 "{\"title\":\"x\",\"scheduledDate\":\"2026-11-08\",\"scheduledTime\":\"10:00:00\"}",
+                "{\"title\":\"x\",\"scheduledDate\":\"2026-11-08\",\"scheduledTime\":\"25:00\"}",
                 mapper.writeValueAsString(Map.of("title", "x".repeat(101), "scheduledDate", "2026-11-08", "scheduledTime", "10:00")),
                 mapper.writeValueAsString(Map.of("title", "x", "memo", "x".repeat(501), "scheduledDate", "2026-11-08", "scheduledTime", "10:00"))}) {
             assertStatus(400, request("POST", url(), ownerId, body));

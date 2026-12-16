@@ -18,7 +18,10 @@ public class ScheduleRepository {
     public ScheduleResponse save(Long babyId, Long memberId, String title, LocalDate date, LocalTime time, String memo) {
         var keys = new GeneratedKeyHolder();
         jdbc.update(connection -> {
-            var statement = connection.prepareStatement("INSERT INTO baby_schedules (baby_id, author_member_id, title, scheduled_date, scheduled_time, memo) VALUES (?, ?, ?, ?, ?, ?)", new String[]{"id"});
+            var statement = connection.prepareStatement("""
+                    INSERT INTO baby_schedules (baby_id, author_member_id, title, scheduled_date, scheduled_time, memo)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, new String[]{"id"});
             statement.setLong(1, babyId);
             statement.setLong(2, memberId);
             statement.setString(3, title);
@@ -27,11 +30,20 @@ public class ScheduleRepository {
             statement.setString(6, memo);
             return statement;
         }, keys);
-        return jdbc.queryForObject("SELECT * FROM baby_schedules WHERE id = ?", this::map, keys.getKey().longValue());
+        return jdbc.queryForObject("""
+                SELECT id, baby_id, author_member_id, title, scheduled_date, scheduled_time, memo, created_at
+                FROM baby_schedules
+                WHERE id = ?
+                """, this::map, keys.getKey().longValue());
     }
 
     public List<ScheduleResponse> find(Long babyId, LocalDate from, LocalDate to) {
-        return jdbc.query("SELECT * FROM baby_schedules WHERE baby_id = ? AND scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date, scheduled_time, id",
+        return jdbc.query("""
+                SELECT id, baby_id, author_member_id, title, scheduled_date, scheduled_time, memo, created_at
+                FROM baby_schedules
+                WHERE baby_id = ? AND scheduled_date BETWEEN ? AND ?
+                ORDER BY scheduled_date, scheduled_time, id
+                """,
                 this::map, babyId, from, to);
     }
 

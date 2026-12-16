@@ -3,13 +3,14 @@ package com.select.domain.schedule.service;
 import com.select.domain.schedule.dto.request.ScheduleCreateRequest;
 import com.select.domain.schedule.dto.response.ScheduleResponse;
 import com.select.domain.schedule.repository.ScheduleRepository;
+import com.select.domain.baby.entity.BabyFeature;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.care.exception.CareRecordException;
 import com.select.global.exception.ErrorCode;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
+import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,32 +22,26 @@ import java.time.DateTimeException;
 import java.util.List;
 
 @Service
+@RequiredArgsConstructor
 public class ScheduleService {
     private final BabyAccessRepository access;
     private final BabyRepository babies;
     private final ScheduleRepository schedules;
     private final TransactionTemplate transactions;
 
-    public ScheduleService(BabyAccessRepository access, BabyRepository babies, ScheduleRepository schedules,
-            PlatformTransactionManager manager) {
-        this.access = access;
-        this.babies = babies;
-        this.schedules = schedules;
-        this.transactions = new TransactionTemplate(manager);
-    }
-
     @Transactional(propagation = Propagation.NEVER)
     public ScheduleResponse create(Long babyId, Long userId, ScheduleCreateRequest request) {
         LocalDate date = date(request.scheduledDate());
         LocalTime time;
         try {
-            if (!request.scheduledTime().matches("\\d{2}:\\d{2}")) throw new IllegalArgumentException();
-            time = LocalTime.parse(request.scheduledTime(), DateTimeFormatter.ISO_LOCAL_TIME);
-        } catch (IllegalArgumentException | DateTimeException e) { throw invalid(); }
-        requireMember(userId, babyId, "CARE_WRITE", true);
+            time = LocalTime.parse(request.scheduledTime());
+        } catch (DateTimeException e) {
+            throw invalid();
+        }
+        requireMember(userId, babyId, BabyFeature.CARE.writePermission(), true);
         return transactions.execute(status -> {
             babies.findByIdForUpdate(babyId);
-            Long memberId = requireMember(userId, babyId, "CARE_WRITE", true);
+            Long memberId = requireMember(userId, babyId, BabyFeature.CARE.writePermission(), true);
             return schedules.save(babyId, memberId, request.title(), date, time, request.memo());
         });
     }
@@ -55,7 +50,7 @@ public class ScheduleService {
     public List<ScheduleResponse> list(Long babyId, Long userId, String from, String to) {
         LocalDate start = date(from), end = date(to);
         if (start.isAfter(end)) throw invalid();
-        requireMember(userId, babyId, "CARE_READ", false);
+        requireMember(userId, babyId, BabyFeature.CARE.readPermission(), false);
         return schedules.find(babyId, start, end);
     }
 
