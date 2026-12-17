@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.LocalDate;
 
 @Service
@@ -33,14 +34,16 @@ public class GrowthServiceImpl implements GrowthService{
     private final BabyRepository babyRepository;
     private final GrowthStandardService growthStandardService;
     private final TransactionTemplate transactions;
+    private final Clock clock;
 
     public GrowthServiceImpl(GrowthRepository growthRepository, BabyAccessRepository babyAccess,
                              BabyRepository babyRepository, GrowthStandardService growthStandardService,
-                             PlatformTransactionManager transactionManager) {
+                             PlatformTransactionManager transactionManager, Clock clock) {
         this.growthRepository = growthRepository;
         this.babyAccess = babyAccess;
         this.babyRepository = babyRepository;
         this.growthStandardService = growthStandardService;
+        this.clock = clock;
         this.transactions = new TransactionTemplate(transactionManager);
         this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -100,7 +103,7 @@ public class GrowthServiceImpl implements GrowthService{
                     ErrorCode.GROWTH_VALUE_REQUIRED
             );
         }
-        if (request.measuredDate().isAfter(LocalDate.now())) {
+        if (request.measuredDate().isAfter(LocalDate.now(clock))) {
             throw new BusinessException(
                     ErrorCode.GROWTH_INVALID_DATE
             );

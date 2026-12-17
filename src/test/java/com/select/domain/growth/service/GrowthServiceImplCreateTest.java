@@ -22,6 +22,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -47,6 +48,9 @@ class GrowthServiceImplCreateTest {
     @Mock
     private PlatformTransactionManager transactionManager;
 
+    @org.mockito.Spy
+    private Clock clock = Clock.system(java.time.ZoneId.of("Asia/Seoul"));
+
     @InjectMocks
     private GrowthServiceImpl growthService;
 
@@ -59,7 +63,7 @@ class GrowthServiceImplCreateTest {
     @BeforeEach
     void setUp() {
         request = new GrowthRecordCreateRequest(
-                LocalDate.now(),
+                LocalDate.now(clock),
                 new BigDecimal("72.50"),
                 new BigDecimal("9.25"),
                 "정기 성장 측정"
