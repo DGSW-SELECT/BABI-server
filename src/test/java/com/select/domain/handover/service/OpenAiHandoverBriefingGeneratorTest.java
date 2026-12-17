@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.report.dto.response.DailyReportFacts;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -304,7 +305,7 @@ class OpenAiHandoverBriefingGeneratorTest {
     private OpenAiHandoverBriefingGenerator generator(String apiKey) {
         URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/responses");
         return new OpenAiHandoverBriefingGenerator(
-                mapper, apiKey, "gpt-5-mini", HttpClient.newHttpClient(), endpoint);
+                mapper, apiKey, "gpt-5-mini", HttpClient.newHttpClient(), endpoint, new AiCallRateLimiter());
     }
 
     private DailyReportFacts facts() {

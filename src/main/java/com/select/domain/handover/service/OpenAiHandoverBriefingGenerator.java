@@ -2,6 +2,7 @@ package com.select.domain.handover.service;
 
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.report.dto.response.DailyReportFacts;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,16 +51,18 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
     private final String model;
     private final HttpClient client;
     private final URI endpoint;
+    private final AiCallRateLimiter rateLimiter;
 
     @Autowired
     public OpenAiHandoverBriefingGenerator(
             ObjectMapper mapper,
             @Value("${openai.api-key:}") String apiKey,
-            @Value("${openai.model:gpt-5-mini}") String model
+            @Value("${openai.model:gpt-5-mini}") String model,
+            AiCallRateLimiter rateLimiter
     ) {
         this(mapper, apiKey, model,
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
-                URI.create("https://api.openai.com/v1/responses"));
+                URI.create("https://api.openai.com/v1/responses"), rateLimiter);
     }
 
     OpenAiHandoverBriefingGenerator(
@@ -67,13 +70,15 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
             String apiKey,
             String model,
             HttpClient client,
-            URI endpoint
+            URI endpoint,
+            AiCallRateLimiter rateLimiter
     ) {
         this.mapper = mapper;
         this.apiKey = apiKey;
         this.model = model;
         this.client = client;
         this.endpoint = endpoint;
+        this.rateLimiter = rateLimiter;
     }
 
     @Override
@@ -119,6 +124,7 @@ public class OpenAiHandoverBriefingGenerator implements HandoverBriefingGenerato
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                     .build();
+            rateLimiter.acquire();
             response = client.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (HttpTimeoutException exception) {
             throw unavailable(operation, "timeout");

@@ -83,8 +83,6 @@ public enum ErrorCode {
     AUDIO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "음성 파일은 25MB 이하여야 합니다."),
     STT_FAILED(HttpStatus.BAD_GATEWAY, "음성 변환에 실패했습니다."),
     VOICE_INPUT_NOT_FOUND(HttpStatus.NOT_FOUND, "음성 기록을 찾을 수 없습니다."),
-    STT_RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "24시간 음성 변환 요청 한도를 초과했습니다."),
-    STT_RATE_LIMITER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "음성 변환 요청 제한 서비스를 사용할 수 없습니다."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 HTTP 메서드 입니다."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 리소스를 찾을 수 없습니다."),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식입니다."),
