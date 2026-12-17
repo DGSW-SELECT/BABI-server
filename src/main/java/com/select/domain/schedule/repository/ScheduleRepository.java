@@ -43,8 +43,11 @@ public class ScheduleRepository {
     }
 
     public Optional<ScheduleResponse> findById(Long babyId, Long scheduleId) {
-        return jdbc.query("SELECT * FROM baby_schedules WHERE baby_id = ? AND id = ?",
-                this::map, babyId, scheduleId).stream().findFirst();
+        return jdbc.query("""
+                SELECT id, baby_id, author_member_id, title, scheduled_date, scheduled_time, memo, created_at
+                FROM baby_schedules
+                WHERE baby_id = ? AND id = ?
+                """, this::map, babyId, scheduleId).stream().findFirst();
     }
 
     public int update(Long babyId, Long scheduleId, String title, LocalDate date, LocalTime time, String memo) {
@@ -60,7 +63,12 @@ public class ScheduleRepository {
     }
 
     public List<ScheduleResponse> find(Long babyId, LocalDate from, LocalDate to) {
-        return jdbc.query("SELECT * FROM baby_schedules WHERE baby_id = ? AND scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date, scheduled_time, id",
+        return jdbc.query("""
+                SELECT id, baby_id, author_member_id, title, scheduled_date, scheduled_time, memo, created_at
+                FROM baby_schedules
+                WHERE baby_id = ? AND scheduled_date BETWEEN ? AND ?
+                ORDER BY scheduled_date, scheduled_time, id
+                """,
                 this::map, babyId, from, to);
     }
 

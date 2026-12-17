@@ -1,5 +1,6 @@
 package com.select.domain.schedule.service;
 
+import com.select.domain.baby.entity.BabyFeature;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.notification.service.ScheduleNotificationService;
@@ -9,9 +10,9 @@ import com.select.domain.schedule.dto.response.ScheduleResponse;
 import com.select.domain.schedule.repository.ScheduleRepository;
 import com.select.global.exception.BusinessException;
 import com.select.global.exception.ErrorCode;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,21 +26,13 @@ import java.util.Objects;
 import java.util.function.Function;
 
 @Service
+@RequiredArgsConstructor
 public class ScheduleService {
     private final BabyAccessRepository access;
     private final BabyRepository babies;
     private final ScheduleRepository schedules;
     private final ScheduleNotificationService notifications;
     private final TransactionTemplate transactions;
-
-    public ScheduleService(BabyAccessRepository access, BabyRepository babies, ScheduleRepository schedules,
-            ScheduleNotificationService notifications, PlatformTransactionManager manager) {
-        this.access = access;
-        this.babies = babies;
-        this.schedules = schedules;
-        this.notifications = notifications;
-        this.transactions = new TransactionTemplate(manager);
-    }
 
     @Transactional(propagation = Propagation.NEVER)
     public ScheduleResponse create(Long babyId, Long userId, ScheduleCreateRequest request) {
@@ -56,13 +49,13 @@ public class ScheduleService {
     public List<ScheduleResponse> list(Long babyId, Long userId, String from, String to) {
         LocalDate start = date(from), end = date(to);
         if (start.isAfter(end) || ChronoUnit.DAYS.between(start, end) >= 366) throw invalid();
-        requireMember(userId, babyId, "CARE_READ", false);
+        requireMember(userId, babyId, BabyFeature.CARE.readPermission(), false);
         return schedules.find(babyId, start, end);
     }
 
     @Transactional(readOnly = true)
     public ScheduleResponse get(Long babyId, Long userId, Long scheduleId) {
-        requireMember(userId, babyId, "CARE_READ", false);
+        requireMember(userId, babyId, BabyFeature.CARE.readPermission(), false);
         return requireSchedule(babyId, scheduleId);
     }
 
@@ -102,11 +95,11 @@ public class ScheduleService {
     }
 
     private <T> T withWriteAccess(Long babyId, Long userId, Function<Long, T> action) {
-        requireMember(userId, babyId, "CARE_WRITE", true);
+        requireMember(userId, babyId, BabyFeature.CARE.writePermission(), true);
         return transactions.execute(status -> {
             babies.findByIdForUpdate(babyId)
                     .orElseThrow(() -> new AccessDeniedException("일정 접근 권한이 없습니다."));
-            return action.apply(requireMember(userId, babyId, "CARE_WRITE", true));
+            return action.apply(requireMember(userId, babyId, BabyFeature.CARE.writePermission(), true));
         });
     }
 

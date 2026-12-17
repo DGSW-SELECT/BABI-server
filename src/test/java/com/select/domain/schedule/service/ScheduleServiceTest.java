@@ -13,6 +13,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
 
@@ -26,7 +27,8 @@ class ScheduleServiceTest {
     private final ScheduleRepository schedules = mock(ScheduleRepository.class);
     private final ScheduleNotificationService notifications = mock(ScheduleNotificationService.class);
     private final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
-    private final ScheduleService service = new ScheduleService(access, babies, schedules, notifications, manager);
+    private final ScheduleService service = new ScheduleService(
+            access, babies, schedules, notifications, new TransactionTemplate(manager));
 
     private enum Write { CREATE, UPDATE, DELETE }
 
