@@ -7,7 +7,8 @@ import jakarta.validation.constraints.Size;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 public class ScheduleUpdateRequest {
-    @Size(min = 1, max = 100)
+    @Size(max = 100)
+    @Pattern(regexp = ScheduleCreateRequest.VISIBLE_TITLE, message = "일정 제목을 입력해 주세요.")
     private String title;
     @Pattern(regexp = "\\d{4}-\\d{2}-\\d{2}")
     private String scheduledDate;

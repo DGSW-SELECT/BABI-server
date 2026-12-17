@@ -11,6 +11,8 @@ import com.select.global.security.jwt.JwtProvider;
 import com.select.global.security.jwt.TokenRevocationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -87,6 +89,33 @@ public class ScheduleIntegrationTest {
         assertStatus(403, request("GET", url()+"?from=2026-11-08&to=2026-11-08", outsiderId, null));
         jdbc.update("UPDATE baby_members SET removed_at=CURRENT_TIMESTAMP WHERE id=?", writerMemberId);
         assertStatus(403, request("POST", url(), writerId, body));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u00A0", "\u200B", "\u3164", " \u2060\uFEFF\t", "\u200D\uFE0F"})
+    void rejectsInvisibleTitlesWithoutCreatingASchedule(String title) throws Exception {
+        String body = mapper.writeValueAsString(Map.of(
+                "title", title, "scheduledDate", "2026-11-08", "scheduledTime", "10:00"));
+        assertStatus(400, request("POST", url(), ownerId, body));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM baby_schedules WHERE baby_id=?", Long.class, babyId));
+    }
+
+    @Test
+    void preservesVisibleTitlesIncludingEmoji() throws Exception {
+        String title = "가족 👨‍👩‍👧 일정";
+        assertEquals(title, create(ownerId, "2026-11-08", "10:00", title).path("title").asString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u00A0", "\u200B", "\u3164", " \u2060\uFEFF\t", "\u200D\uFE0F"})
+    void rejectsInvisibleChangesWithoutReplacingTheNotification(String title) throws Exception {
+        var saved = create(ownerId, "2026-11-08", "10:00", "산책");
+        String path = url() + "/" + saved.path("id").asLong();
+        String inbox = "SELECT id FROM in_app_notifications WHERE baby_id=? AND recipient_member_id=?";
+        var before = jdbc.queryForObject(inbox, Long.class, babyId, ownerMemberId);
+        assertStatus(400, request("PATCH", path, ownerId, mapper.writeValueAsString(Map.of("title", title))));
+        assertEquals(saved, successData(request("GET", path, ownerId, null)));
+        assertEquals(before, jdbc.queryForObject(inbox, Long.class, babyId, ownerMemberId));
     }
 
     @Test
