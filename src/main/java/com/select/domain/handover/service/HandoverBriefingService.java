@@ -81,9 +81,9 @@ public class HandoverBriefingService {
         }
         try {
             HandoverBriefingSummary.validateNarrative(finalLine, facts);
-        } catch (RuntimeException e) {
+        } catch (HandoverBriefingGenerationException e) {
             log.warn("handover_ai operation=briefing stage=validation reason=invalid_narrative");
-            throw new HandoverBriefingGenerationException(e);
+            finalLine = "한 줄 정리: 오늘의 돌봄 기록은 위 항목에서 확인할 수 있습니다.";
         }
         String summary = HandoverBriefingSummary.cardLines(facts) + "\n" + finalLine;
         if (summary.length() > 8000) {
