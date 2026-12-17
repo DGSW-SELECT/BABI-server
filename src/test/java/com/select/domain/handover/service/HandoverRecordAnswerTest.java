@@ -68,6 +68,14 @@ class HandoverRecordAnswerTest {
     }
 
     @Test
+    void shortCompletedSleepsUseTheSamePerRecordUnitAsCards() {
+        var shortSleeps = new DailyReportFacts(DATE, 0, 0, 0, 2, 0, 0, 0, null, null, null, 0, 0);
+        assertEquals("오늘 완료된 수면 2회는 각각 1분 미만입니다.", answer("오늘 얼마나 잤어?", shortSleeps));
+        assertEquals("오늘 완료된 수면 기록은 2회입니다. 진행 중인 수면 기록이 없습니다.",
+                answer("오늘 몇 번 잤어?", shortSleeps));
+    }
+
+    @Test
     void ongoingSleepDoesNotImplyZeroMinutesOfSleep() {
         var ongoing = new DailyReportFacts(DATE, 0, 0, 0, 0, 1, 0, 0, null, null, null, 0, 0);
 

@@ -68,6 +68,10 @@ final class HandoverRecordAnswer {
                 sentences.add("오늘 완료된 수면 기록이 없습니다.");
             } else if (topic == Focus.SLEEP_COUNT) {
                 sentences.add("오늘 완료된 수면 기록은 " + completed + "회입니다.");
+            } else if (facts.completedSleepMinutes() == 0) {
+                // 개별 수면을 분 단위로 내림한 값이라 여러 기록의 실제 합계는 1분 이상일 수도 있다.
+                String each = completed == 1 ? "" : "각각 ";
+                sentences.add("오늘 완료된 수면 " + completed + "회는 " + each + "1분 미만입니다.");
             } else {
                 String duration = durationLabel(facts.completedSleepMinutes());
                 sentences.add("오늘 완료된 수면 " + completed + "회의 합계는 " + duration + "입니다.");
