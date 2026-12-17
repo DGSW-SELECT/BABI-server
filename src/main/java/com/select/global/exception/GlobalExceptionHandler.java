@@ -10,8 +10,6 @@ import com.select.domain.baby.exception.BabySelectionRequiredException;
 import com.select.domain.baby.exception.InvalidOwnershipTransferException;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.handover.exception.HandoverBriefingNotFoundException;
-import com.select.domain.handover.exception.HandoverBriefingRateLimitedException;
-import com.select.domain.handover.exception.HandoverBriefingUnavailableException;
 import com.select.domain.handover.exception.NoDailyCareRecordException;
 import com.select.domain.report.exception.DailyReportAlreadyExistsException;
 import com.select.domain.report.exception.DailyReportNotFoundException;
@@ -76,15 +74,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(AccountLifecycleException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccountLifecycle(AccountLifecycleException e) {
         return createErrorResponse(e.getErrorCode(), List.of());
-    }
-
-    @ExceptionHandler(HandoverBriefingRateLimitedException.class)
-    public ResponseEntity<ApiResponse<Void>> handleHandoverBriefingRateLimited(
-            HandoverBriefingRateLimitedException exception
-    ) {
-        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                .header(HttpHeaders.RETRY_AFTER, Integer.toString(exception.getRetryAfterSeconds()))
-                .body(createErrorResponseBody(exception.getErrorCode(), List.of()));
     }
 
     @ExceptionHandler(BabyInvitationException.class)
@@ -176,13 +165,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             HandoverBriefingGenerationException e
     ) {
         return createErrorResponse(ErrorCode.HANDOVER_BRIEFING_GENERATION_FAILED, List.of());
-    }
-
-    @ExceptionHandler(HandoverBriefingUnavailableException.class)
-    public ResponseEntity<ApiResponse<Void>> handleHandoverBriefingUnavailable(
-            HandoverBriefingUnavailableException e
-    ) {
-        return createErrorResponse(ErrorCode.HANDOVER_BRIEFING_UNAVAILABLE, List.of());
     }
 
     @ExceptionHandler(InvalidAudioException.class)

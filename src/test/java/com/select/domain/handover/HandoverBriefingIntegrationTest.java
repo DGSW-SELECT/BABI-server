@@ -7,14 +7,11 @@ import com.select.domain.baby.repository.BabyMemberRepository;
 import com.select.domain.baby.request.BabyCreateRequest;
 import com.select.domain.baby.service.BabyService;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
-import com.select.domain.handover.exception.HandoverBriefingRateLimitedException;
 import com.select.domain.handover.repository.HandoverBriefingRepository;
 import com.select.domain.handover.service.HandoverBriefingGenerator;
-import com.select.domain.handover.service.HandoverBriefingRateLimiter;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.domain.user.entity.User;
 import com.select.domain.user.repository.UserRepository;
-import com.select.global.exception.ErrorCode;
 import com.select.global.security.jwt.JwtProvider;
 import com.select.global.security.jwt.TokenRevocationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,8 +47,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -76,7 +73,6 @@ class HandoverBriefingIntegrationTest {
     @Autowired private JwtProvider jwt;
     @Autowired private ObjectMapper mapper;
     @MockitoBean private HandoverBriefingGenerator generator;
-    @MockitoBean private HandoverBriefingRateLimiter rateLimiter;
     @MockitoBean private TokenRevocationService tokenRevocations;
 
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
@@ -122,8 +118,10 @@ class HandoverBriefingIntegrationTest {
         }).when(generator).generate(any());
 
         HttpResponse<String> response = request("POST", briefingUrl(), ownerId);
+        HttpResponse<String> repeatedResponse = request("POST", briefingUrl(), ownerId);
 
         assertStatus(200, response);
+        assertStatus(200, repeatedResponse);
         String summary = mapper.readTree(response.body()).path("data").path("summary").asString();
         assertEquals("""
                 울음: 기록 없음
@@ -132,7 +130,7 @@ class HandoverBriefingIntegrationTest {
                 수유: 1회 · 총 120mL
                 한 줄 정리: 수유와 수면, 체온 기록이 있습니다.""", summary);
         ArgumentCaptor<DailyReportFacts> facts = ArgumentCaptor.forClass(DailyReportFacts.class);
-        verify(generator).generate(facts.capture());
+        verify(generator, times(2)).generate(facts.capture());
         assertEquals(today, facts.getValue().date());
         assertEquals(1, facts.getValue().feedingCount());
         assertEquals(120, facts.getValue().totalFeedingMl());
@@ -174,7 +172,7 @@ class HandoverBriefingIntegrationTest {
                 체온: 기록 없음
                 수유: 1회 · 총 120mL""", data.path("summary").asString());
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
@@ -193,7 +191,7 @@ class HandoverBriefingIntegrationTest {
         var after = request("GET", briefingUrl() + "/latest", readerId);
         assertStatus(200, after);
         assertEquals("저장한 브리핑", mapper.readTree(after.body()).path("data").path("summary").asString());
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
@@ -236,7 +234,7 @@ class HandoverBriefingIntegrationTest {
                 울음: 기록 0회
                 한 줄 정리: 수면 중입니다.""", mapper.readTree(latest.body()).path("data").path("summary").asString());
         assertEquals(saved, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
@@ -253,7 +251,7 @@ class HandoverBriefingIntegrationTest {
         assertEquals("이전 전달 내용 · " + yesterday + "\n수유: [" + yesterday + "] 2회 · 총 240mL\n한 줄 정리: 수유 2회 · 총 240mL",
                 data.path("summary").asString());
         assertEquals(stored, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
@@ -282,7 +280,7 @@ class HandoverBriefingIntegrationTest {
         assertFalse(historical.path("summary").asString().contains("99mL"));
         assertTrue(historical.path("summary").asString().contains("150mL"));
         assertEquals(saved, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
@@ -291,7 +289,7 @@ class HandoverBriefingIntegrationTest {
         var response = request("GET", briefingUrl() + "/latest", ownerId);
         assertStatus(404, response);
         assertEquals("HANDOVER_BRIEFING_NOT_FOUND", mapper.readTree(response.body()).path("error").path("code").asString());
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
@@ -378,13 +376,14 @@ class HandoverBriefingIntegrationTest {
                 babyId, readerMemberId, "HANDOVER_READ");
 
         var response = ask(readerId, FEEDING_COUNT_QUESTION);
+        var repeatedResponse = ask(readerId, FEEDING_COUNT_QUESTION);
 
         assertStatus(200, response);
+        assertStatus(200, repeatedResponse);
         var data = mapper.readTree(response.body()).path("data");
         assertEquals("오늘 수유 기록은 1회입니다.", data.path("answer").asString());
         assertEquals(today.toString(), data.path("recordDate").asString());
         verifyNoInteractions(generator);
-        verify(rateLimiter).checkQuestion(babyId, readerId);
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
     }
 
@@ -401,7 +400,6 @@ class HandoverBriefingIntegrationTest {
         assertStatus(200, response);
         assertEquals("오늘 완료된 수면 1회의 합계는 1시간 15분입니다. 오늘 평균 체온은 36.6°C입니다.",
                 mapper.readTree(response.body()).path("data").path("answer").asString());
-        verify(rateLimiter).checkQuestion(babyId, ownerId);
         verifyNoInteractions(generator);
     }
 
@@ -447,7 +445,6 @@ class HandoverBriefingIntegrationTest {
         assertEquals(1L, facts.getValue().feedingCount());
         assertEquals(120L, facts.getValue().totalFeedingMl());
         assertEquals(today, facts.getValue().date());
-        verify(rateLimiter).checkQuestion(babyId, readerId);
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
     }
 
@@ -505,7 +502,7 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
-    void bothReadPermissionsAndActiveMembershipAreRequiredBeforeRateLimitingOrCallingAi() throws Exception {
+    void bothReadPermissionsAndActiveMembershipAreRequiredBeforeCallingAi() throws Exception {
         insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
         assertStatus(401, ask(null, FEEDING_QUESTION));
         assertStatus(403, ask(outsiderId, FEEDING_QUESTION));
@@ -519,22 +516,6 @@ class HandoverBriefingIntegrationTest {
                 babyId, readerMemberId, "CARE_READ");
         jdbc.update("UPDATE baby_members SET removed_at=CURRENT_TIMESTAMP WHERE id=?", readerMemberId);
         assertStatus(403, ask(readerId, FEEDING_QUESTION));
-        verifyNoInteractions(rateLimiter, generator);
-    }
-
-    @Test
-    void revokingReadAccessAfterTheInitialCheckPreventsReturningADirectAnswer() throws Exception {
-        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
-        doAnswer(invocation -> {
-            jdbc.update("UPDATE baby_members SET removed_at=CURRENT_TIMESTAMP WHERE id=?", readerMemberId);
-            return null;
-        }).when(rateLimiter).checkQuestion(babyId, readerId);
-
-        var response = ask(readerId, FEEDING_COUNT_QUESTION);
-
-        assertStatus(403, response);
-        assertFalse(response.body().contains("오늘 수유 기록은 1회입니다."));
-        verify(rateLimiter).checkQuestion(babyId, readerId);
         verifyNoInteractions(generator);
     }
 
@@ -558,29 +539,15 @@ class HandoverBriefingIntegrationTest {
         assertStatus(400, ask(ownerId, "{}"));
         assertStatus(400, ask(ownerId, "{\"question\":\"   \"}"));
         assertStatus(400, ask(ownerId, mapper.writeValueAsString(Map.of("question", "가".repeat(301)))));
-        verifyNoInteractions(generator, rateLimiter);
+        verifyNoInteractions(generator);
     }
 
     @Test
-    void unsupportedQuestionsDoNotConsumeTheUsersNextQuestion() throws Exception {
+    void unsupportedQuestionsDoNotCallAi() throws Exception {
         var response = ask(ownerId, "{\"question\":\"어제 수유량은 얼마야?\"}");
 
         assertStatus(400, response);
         assertEquals("HANDOVER_QUESTION_UNSUPPORTED",
-                mapper.readTree(response.body()).path("error").path("code").asString());
-        verifyNoInteractions(generator, rateLimiter);
-    }
-
-    @Test
-    void questionCooldownReturnsItsErrorCodeAndRetryAfterWithoutCallingAi() throws Exception {
-        doThrow(new HandoverBriefingRateLimitedException(37, ErrorCode.HANDOVER_QUESTION_RATE_LIMITED))
-                .when(rateLimiter).checkQuestion(babyId, ownerId);
-
-        var response = ask(ownerId, FEEDING_QUESTION);
-
-        assertStatus(429, response);
-        assertEquals("37", response.headers().firstValue("Retry-After").orElseThrow());
-        assertEquals("HANDOVER_QUESTION_RATE_LIMITED",
                 mapper.readTree(response.body()).path("error").path("code").asString());
         verifyNoInteractions(generator);
     }
