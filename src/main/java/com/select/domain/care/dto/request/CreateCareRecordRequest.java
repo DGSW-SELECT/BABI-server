@@ -21,6 +21,15 @@ public record CreateCareRecordRequest(
         @DecimalMin("0") @DecimalMax("100") @Digits(integer = 3, fraction = 2) BigDecimal confidence,
         @Size(max = 5000) String note
 ) {
+    public CreateCareRecordRequest {
+        temperatureCelsius = normalizeTemperature(temperatureCelsius);
+    }
+
+    // 반올림 없이 36.50의 끝자리 0만 제거한다. 36.55는 기존 @Digits 검사에서 거부한다.
+    static BigDecimal normalizeTemperature(BigDecimal value) {
+        return value != null && value.scale() > 1 ? value.stripTrailingZeros() : value;
+    }
+
     @AssertTrue(message = "기록 유형에 맞는 값을 입력해 주세요.")
     public boolean isValidForType() {
         if (recordType == null || occurredAt == null) return false;

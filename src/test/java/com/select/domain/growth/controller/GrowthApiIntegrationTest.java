@@ -9,23 +9,42 @@ import com.select.domain.growth.repository.GrowthRepository;
 import com.select.domain.user.entity.User;
 import com.select.domain.user.repository.UserRepository;
 import com.select.global.security.jwt.JwtProvider;
+import com.select.global.security.jwt.TokenRevocationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import tools.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 @ActiveProfiles("test")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GrowthApiIntegrationTest {
+    @TestConfiguration
+    static class GrowthClockConfig {
+        @Bean
+        @Primary
+        Clock growthClock() {
+            return Clock.fixed(Instant.parse("2026-12-15T23:39:00Z"), ZoneId.of("Asia/Seoul"));
+        }
+    }
+
+    @MockitoBean TokenRevocationService tokenRevocationService;
+    @Autowired Clock clock;
     @Autowired UserRepository users;
     @Autowired BabyRepository babies;
     @Autowired BabyMemberRepository members;
@@ -37,12 +56,17 @@ class GrowthApiIntegrationTest {
 
     @Test void chartReturnsDateOrderedMeasurementsAndReferenceWithAccessControl() throws Exception {
         var user = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.invalid").nickname("parent").passwordHash("hash").build());
-        var baby = babies.saveAndFlush(Baby.builder().name("baby").birthDate(LocalDate.now().minusMonths(12)).sex(com.select.domain.baby.entity.BabySex.MALE).createdByUserId(user.getId()).build());
+        var baby = babies.saveAndFlush(Baby.builder().name("baby").birthDate(LocalDate.now(clock).minusMonths(12)).sex(com.select.domain.baby.entity.BabySex.MALE).createdByUserId(user.getId()).build());
         var member = members.saveAndFlush(BabyMember.builder().babyId(baby.getId()).userId(user.getId()).role(BabyRole.OWNER).build());
         String token = jwt.createAccessToken(user.getId().toString());
         String path = "/babies/" + baby.getId();
-        assertEquals(201, send("POST", path + "/growth-records", token, "{\"measuredDate\":\"" + LocalDate.now() + "\",\"heightCm\":75}").statusCode());
-        assertEquals(201, send("POST", path + "/growth-records", token, "{\"measuredDate\":\"" + LocalDate.now().minusDays(2) + "\",\"weightKg\":9}").statusCode());
+        assertEquals(201, send("POST", path + "/growth-records", token,
+                "{\"measuredDate\":\"2026-12-16\",\"heightCm\":80,\"weightKg\":40}").statusCode());
+        var future = send("POST", path + "/growth-records", token,
+                "{\"measuredDate\":\"2026-12-17\",\"heightCm\":80,\"weightKg\":40}");
+        assertEquals(400, future.statusCode(), future.body());
+        assertEquals("GROWTH_INVALID_DATE", json.readTree(future.body()).path("error").path("code").asText());
+        assertEquals(201, send("POST", path + "/growth-records", token, "{\"measuredDate\":\"" + LocalDate.now(clock).minusDays(2) + "\",\"weightKg\":9}").statusCode());
         var result = send("GET", path + "/growth-chart", token, null);
         assertEquals(200, result.statusCode(), result.body());
         var data = json.readTree(result.body()).path("data");
@@ -62,7 +86,7 @@ class GrowthApiIntegrationTest {
         members.saveAndFlush(BabyMember.builder().babyId(baby.getId()).userId(user.getId()).role(BabyRole.OWNER).build());
         String path = "/babies/" + baby.getId();
         String token = jwt.createAccessToken(user.getId().toString());
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         var first = send("POST", path + "/growth-records", token, "{\"measuredDate\":\"" + today.minusDays(2) + "\",\"heightCm\":70.0}");
         assertEquals(201, first.statusCode(), first.body());
         var firstBody = json.readTree(first.body());
@@ -126,7 +150,7 @@ class GrowthApiIntegrationTest {
         members.saveAndFlush(BabyMember.builder().babyId(baby.getId()).userId(user.getId()).role(BabyRole.OWNER).build());
         String token = jwt.createAccessToken(user.getId().toString());
         String path = "/babies/" + baby.getId() + "/growth-records";
-        String body = "{\"measuredDate\":\"" + LocalDate.now() + "\",\"heightCm\":70.0}";
+        String body = "{\"measuredDate\":\"" + LocalDate.now(clock) + "\",\"heightCm\":70.0}";
         var start = new java.util.concurrent.CountDownLatch(1);
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var a = pool.submit(() -> { start.await(); return send("POST", path, token, body).statusCode(); });

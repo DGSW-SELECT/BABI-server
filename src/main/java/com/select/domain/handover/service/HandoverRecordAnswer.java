@@ -21,7 +21,7 @@ final class HandoverRecordAnswer {
                 case FEEDING_COUNT -> sentences.add(count("수유", facts.feedingCount()));
                 case FEEDING_MEASURED, FEEDING_TOTAL, FEEDING -> sentences.add(feeding(topic, facts));
                 case SLEEP_COUNT, SLEEP_ONGOING, SLEEP_DURATION, SLEEPING -> addSleep(sentences, topic, facts);
-                case TEMP_AVERAGE, TEMP_MAX, TEMP_MIN, TEMPERATURE -> sentences.add(temperature(topic, facts));
+                case TEMP_AVERAGE, TEMP_MAX, TEMP_MIN, TEMP_COUNT, TEMPERATURE -> sentences.add(temperature(topic, facts));
                 case DIAPERS -> sentences.add(count("기저귀 교체", facts.diaperCount()));
                 case CRYING -> sentences.add(count("울음", facts.cryCount()));
                 case OVERVIEW -> throw new IllegalArgumentException("전체 요약은 브리핑 생성기에서 처리합니다.");
@@ -68,6 +68,10 @@ final class HandoverRecordAnswer {
                 sentences.add("오늘 완료된 수면 기록이 없습니다.");
             } else if (topic == Focus.SLEEP_COUNT) {
                 sentences.add("오늘 완료된 수면 기록은 " + completed + "회입니다.");
+            } else if (facts.completedSleepMinutes() == 0) {
+                // 개별 수면을 분 단위로 내림한 값이라 여러 기록의 실제 합계는 1분 이상일 수도 있다.
+                String each = completed == 1 ? "" : "각각 ";
+                sentences.add("오늘 완료된 수면 " + completed + "회는 " + each + "1분 미만입니다.");
             } else {
                 String duration = durationLabel(facts.completedSleepMinutes());
                 sentences.add("오늘 완료된 수면 " + completed + "회의 합계는 " + duration + "입니다.");
@@ -92,6 +96,9 @@ final class HandoverRecordAnswer {
     private static String temperature(Focus topic, DailyReportFacts facts) {
         if (facts.temperatureCount() == 0) {
             return "오늘 체온 기록이 없습니다.";
+        }
+        if (topic == Focus.TEMP_COUNT) {
+            return "오늘 체온을 " + facts.temperatureCount() + "회 측정했습니다.";
         }
         String average = celsius(facts.averageTemperatureCelsius());
         String min = celsius(facts.minTemperatureCelsius());

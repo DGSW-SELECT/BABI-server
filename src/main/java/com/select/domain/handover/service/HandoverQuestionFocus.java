@@ -20,14 +20,14 @@ public final class HandoverQuestionFocus {
             + "|(?:이었|였)(?:나요|어요|어|는지)|인가요|인지|이에요|예요|이야|어땠(?:나요|어요|어)|어때요?"
             + "|궁금(?:해요?|합니다)|되나요|돼요?|됐어(?:요)?|는지|을까요?|더라|나요|어요|지요?|죠|니|어|야|요)$");
     private static final Pattern PARTICLE = Pattern.compile("(?:은|는|을|를|이|가)$");
-    private static final Pattern JOIN = Pattern.compile("그리고|이랑|[과와랑,·/]|하고"
+    private static final Pattern JOIN = Pattern.compile("(?:, ?)?그리고|이랑|[과와랑,·/]|하고"
             + "|(?<=먹|먹었|먹였|잤|울었|했)고");
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern PUNCTUATION = Pattern.compile("[?!.~]+$");
 
     private static final String FEED = "(?:수유|분유|우유|젖|밥)(?:은|는|을|를|의|가|이)?";
     private static final String SLEEP = "(?:수면|잠)(?:은|는|을|를|의|가|이)?";
-    private static final String TEMP = "(?:체온|온도)(?:은|는|의|가|이)?";
+    private static final String TEMP = "(?:체온|온도)(?:은|는|의|가|이|을|를)?";
     private static final String COUNT = "(?:총)?(?:횟수|몇번|몇회)(?:이나)?";
     private static final String AMOUNT = "(?:총)?(?:얼마나|얼마|몇ml|몇밀리리터|몇cc)(?:나|정도)?";
     private static final String DURATION = "(?:총)?(?:시간|몇시간|몇분|얼마나)";
@@ -50,6 +50,8 @@ public final class HandoverQuestionFocus {
         TEMP_AVERAGE("기록된 체온의 평균", "(?:평균" + TEMP + "|" + TEMP + "평균)(?:은|이)?(?:몇도|얼마)?"),
         TEMP_MAX("기록된 체온의 최댓값", "(?:(?:최고|최대|가장높은)" + TEMP + "|" + TEMP + "(?:최고|최대|최댓값))(?:은|이)?(?:몇도|얼마)?"),
         TEMP_MIN("기록된 체온의 최솟값", "(?:(?:최저|최소|가장낮은)" + TEMP + "|" + TEMP + "(?:최저|최소|최솟값))(?:은|이)?(?:몇도|얼마)?"),
+        TEMP_COUNT("체온 측정 횟수", metricQuestion(TEMP, COUNT, "(?:쟀|측정했|기록했)")
+                + "|" + TEMP + "(?:측정|기록)(?:은|을)?" + COUNT + "(?:했)?"),
         TEMPERATURE("체온 측정 횟수와 평균·최저·최고 체온", TEMP + "(?:기록|몇도)?"),
         DIAPERS("기저귀 교체 기록 횟수", metricQuestion("기저귀(?:는|를|교체)?", COUNT, "(?:갈았|갈아줬|교체했|바꿨)")
                 + "|기저귀(?:교체|기록)?"),
@@ -91,9 +93,18 @@ public final class HandoverQuestionFocus {
         for (String clause : JOIN.split(text, -1)) {
             String subject = PUNCTUATION.matcher(clause.strip()).replaceFirst("");
             subject = CONTEXT.matcher(subject).replaceAll("").replace(" ", "");
+            // '오늘 요약해 줘'에서는 요청 동사 자체가 유일한 주제다.
+            if (REQUEST.matcher(subject).matches() && (subject.contains("요약") || subject.contains("정리"))) {
+                topics.add(Focus.OVERVIEW);
+                continue;
+            }
             subject = REQUEST.matcher(subject).replaceFirst("");
             subject = ENDING.matcher(subject).replaceFirst("");
             subject = PARTICLE.matcher(subject).replaceFirst("");
+            // '오늘 하루'에 한해 당일로 해석하고, '최근 하루'처럼 범위가 다른 표현은 유지한다.
+            if (clause.contains("오늘") && subject.startsWith("하루") && subject.length() > 2) {
+                subject = subject.replaceFirst("^하루(?:동안)?", "");
+            }
             Optional<Focus> focus = match(subject);
             if (focus.isEmpty()) {
                 return Optional.empty();

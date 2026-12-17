@@ -99,6 +99,36 @@ public class DailyReportGenerationIntegrationTest {
     }
 
     @Test
+    void dailyAndSevenDayStatisticsRespectStoredMidnights() throws Exception {
+        jdbc.update("""
+                INSERT INTO feeding_records(baby_id,amount_ml,occurred_at) VALUES
+                (?, 300, '2026-11-01 23:59:59'), (?, 90, '2026-11-02 00:00:00'),
+                (?, 120, '2026-11-08 23:59:59'), (?, 400, '2026-11-09 00:00:00')
+                """, babyId, babyId, babyId, babyId);
+        jdbc.update("""
+                INSERT INTO sleep_records(baby_id,sleep_start_at,sleep_end_at) VALUES
+                (?, '2026-11-01 23:20:00', '2026-11-02 00:30:00'),
+                (?, '2026-11-08 23:20:00', '2026-11-09 00:30:00')
+                """, babyId, babyId);
+        jdbc.update("""
+                INSERT INTO temperature_records(baby_id,temperature_celsius,measured_at) VALUES
+                (?, 36.5, '2026-11-08 23:00:00'), (?, 37.5, '2026-11-09 00:00:00')
+                """, babyId, babyId);
+
+        var response = generate(ownerId);
+        assertEquals(201, response.statusCode(), response.body());
+        var week = mapper.readTree(response.body()).path("data").path("sevenDayAverage");
+        assertEquals(30.0, week.path("averageDailyFeedingAmountMl").asDouble(), 0.001);
+        assertEquals(10.0, week.path("averageDailySleepMinutes").asDouble(), 0.001);
+        assertEquals(36.5, week.path("averageTemperatureCelsius").asDouble(), 0.001);
+        var facts = ArgumentCaptor.forClass(DailyReportFacts.class);
+        verify(generator).generate(facts.capture());
+        assertEquals(120, facts.getValue().totalFeedingMl());
+        assertEquals(40, facts.getValue().completedSleepMinutes());
+        assertEquals(36.5, facts.getValue().averageTemperatureCelsius());
+    }
+
+    @Test
     void noRecordsAndUnauthorizedRequestsNeverCallTheProvider() throws Exception {
         var empty = generate(ownerId);
         assertEquals(400, empty.statusCode());

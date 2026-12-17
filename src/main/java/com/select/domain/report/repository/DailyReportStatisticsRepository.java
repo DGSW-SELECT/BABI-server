@@ -5,7 +5,6 @@ import com.select.domain.report.dto.response.DailyReportFacts;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -32,7 +31,7 @@ public class DailyReportStatisticsRepository {
                 WHERE baby_id = ?
                   AND occurred_at >= ?
                   AND occurred_at < ?
-                """, Double.class, babyId, Timestamp.valueOf(start), Timestamp.valueOf(end));
+                """, Double.class, babyId, start, end);
 
         List<Long> sleepMinutes = jdbcTemplate.query("""
                 SELECT sleep_start_at, sleep_end_at
@@ -42,9 +41,9 @@ public class DailyReportStatisticsRepository {
                   AND sleep_end_at > ?
                   AND sleep_end_at IS NOT NULL
                 """, (rs, rowNum) -> Duration.between(
-                max(rs.getTimestamp("sleep_start_at").toLocalDateTime(), start),
-                min(rs.getTimestamp("sleep_end_at").toLocalDateTime(), end)
-        ).toMinutes(), babyId, Timestamp.valueOf(end), Timestamp.valueOf(start));
+                max(rs.getObject("sleep_start_at", LocalDateTime.class), start),
+                min(rs.getObject("sleep_end_at", LocalDateTime.class), end)
+        ).toMinutes(), babyId, end, start);
 
         double sleepAverage = sleepMinutes.stream()
                 .filter(minutes -> minutes > 0)
@@ -57,7 +56,7 @@ public class DailyReportStatisticsRepository {
                 WHERE baby_id = ?
                   AND measured_at >= ?
                   AND measured_at < ?
-                """, Double.class, babyId, Timestamp.valueOf(start), Timestamp.valueOf(end));
+                """, Double.class, babyId, start, end);
 
         return new SevenDayAverage(feedingAverage, sleepAverage, temperatureAverage);
     }
@@ -69,27 +68,27 @@ public class DailyReportStatisticsRepository {
                 SELECT COUNT(*) AS record_count, COUNT(amount_ml) AS measured_count,
                        COALESCE(SUM(amount_ml),0) AS total_ml
                 FROM feeding_records WHERE baby_id=? AND occurred_at>=? AND occurred_at<?
-                """, babyId, Timestamp.valueOf(start), Timestamp.valueOf(end));
+                """, babyId, start, end);
         var temperature = jdbcTemplate.queryForMap("""
                 SELECT COUNT(*) AS record_count, AVG(temperature_celsius) AS average_value,
                        MIN(temperature_celsius) AS min_value, MAX(temperature_celsius) AS max_value
                 FROM temperature_records WHERE baby_id=? AND measured_at>=? AND measured_at<?
-                """, babyId, Timestamp.valueOf(start), Timestamp.valueOf(end));
+                """, babyId, start, end);
         List<Long> sleeps = jdbcTemplate.query("""
                 SELECT sleep_start_at,sleep_end_at FROM sleep_records
                 WHERE baby_id=? AND sleep_start_at<? AND sleep_end_at>? AND sleep_end_at IS NOT NULL
-                """, (rs, row) -> Duration.between(max(rs.getTimestamp("sleep_start_at").toLocalDateTime(), start),
-                        min(rs.getTimestamp("sleep_end_at").toLocalDateTime(), end)).toMinutes(),
-                babyId, Timestamp.valueOf(end), Timestamp.valueOf(start));
+                """, (rs, row) -> Duration.between(max(rs.getObject("sleep_start_at", LocalDateTime.class), start),
+                        min(rs.getObject("sleep_end_at", LocalDateTime.class), end)).toMinutes(),
+                babyId, end, start);
         Long ongoing = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM sleep_records WHERE baby_id=? AND sleep_start_at<? AND sleep_end_at IS NULL
-                """, Long.class, babyId, Timestamp.valueOf(end));
+                """, Long.class, babyId, end);
         Long diapers = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM diaper_records WHERE baby_id=? AND occurred_at>=? AND occurred_at<?
-                """, Long.class, babyId, Timestamp.valueOf(start), Timestamp.valueOf(end));
+                """, Long.class, babyId, start, end);
         Long cries = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM cry_records WHERE baby_id=? AND occurred_at>=? AND occurred_at<?
-                """, Long.class, babyId, Timestamp.valueOf(start), Timestamp.valueOf(end));
+                """, Long.class, babyId, start, end);
         return new DailyReportFacts(date, ((Number) feeding.get("record_count")).longValue(),
                 ((Number) feeding.get("measured_count")).longValue(), ((Number) feeding.get("total_ml")).longValue(),
                 sleeps.size(), ongoing, sleeps.stream().filter(value -> value > 0).mapToLong(Long::longValue).sum(),

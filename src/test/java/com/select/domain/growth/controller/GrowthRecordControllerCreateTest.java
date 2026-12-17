@@ -144,18 +144,17 @@ class GrowthRecordControllerCreateTest {
     }
 
     @Test
-    void FUTURE_DATE_RETURN_400() throws Exception {
+    void MISSING_DATE_RETURN_400() throws Exception {
         // when & then
         mockMvc.perform(post("/babies/1/growth_records")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                    "measuredDate": "%s",
                                     "heightCm": 72.50,
                                     "weightKg": 9.25,
-                                    "memo": "미래 날짜 테스트"
+                                    "memo": "측정일 누락 테스트"
                                 }
-                                """.formatted(LocalDate.now().plusDays(1))))
+                                """))
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(growthService);

@@ -10,7 +10,6 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -49,11 +48,11 @@ public class CareRecordRepository {
     private static final RowMapper<CareRecordResponse> MAPPER = (rs, row) -> new CareRecordResponse(
             rs.getLong("id"), rs.getLong("baby_id"), rs.getObject("author_member_id", Long.class),
             rs.getString("author_nickname"), rs.getObject("voice_input_id", Long.class),
-            CareRecordType.valueOf(rs.getString("record_type")), rs.getTimestamp("occurred_at").toLocalDateTime(),
+            CareRecordType.valueOf(rs.getString("record_type")), rs.getObject("occurred_at", LocalDateTime.class),
             rs.getString("feeding_type"), rs.getObject("amount_ml", Integer.class),
-            rs.getTimestamp("sleep_end_at") == null ? null : rs.getTimestamp("sleep_end_at").toLocalDateTime(),
+            rs.getObject("sleep_end_at", LocalDateTime.class),
             rs.getBigDecimal("temperature_celsius"), rs.getString("diaper_type"), rs.getString("cry_type"),
-            rs.getBigDecimal("confidence"), rs.getString("note"), rs.getTimestamp("created_at").toLocalDateTime());
+            rs.getBigDecimal("confidence"), rs.getString("note"), rs.getObject("created_at", LocalDateTime.class));
 
     private final JdbcTemplate jdbc;
 
@@ -63,11 +62,13 @@ public class CareRecordRepository {
 
     public List<CareRecordResponse> findDay(Long babyId, LocalDate date, CareRecordType type,
                                              Long authorMemberId, int limit, int offset) {
-        Timestamp start = Timestamp.valueOf(date.atStartOfDay());
+        // MySQL DATETIME에는 시간대가 없다. 저장할 때와 같은 현지 시각으로 자정 경계를 비교한다.
+        LocalDateTime start = date.atStartOfDay();
+        LocalDateTime end = date.plusDays(1).atStartOfDay();
         return jdbc.query(RECORDS + DAY + """
                   AND (? IS NULL OR r.record_type = ?) AND (? IS NULL OR r.author_member_id = ?)
                 ORDER BY r.occurred_at, r.record_type, r.id LIMIT ? OFFSET ?
-                """, MAPPER, babyId, Timestamp.valueOf(date.plusDays(1).atStartOfDay()), start, start,
+                """, MAPPER, babyId, end, start, start,
                 type == null ? null : type.name(), type == null ? null : type.name(),
                 authorMemberId, authorMemberId, limit, offset);
     }

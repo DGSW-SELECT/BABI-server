@@ -134,6 +134,39 @@ public class CareRecordIntegrationTest {
         assertStatus(403, request("GET","/api/v1/babies/"+otherBaby+"/records?date=2026-11-08",ownerId,null));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"feedings", "temperatures"})
+    void lateRecordsStayOnTheirCalendarDay(String collection) throws Exception {
+        String path = "/api/v1/babies/" + babyId + "/" + collection;
+        String body = collection.equals("feedings")
+                ? """
+                  {"occurredAt":"2026-11-08T23:59:59","feedingType":"FORMULA","amountMl":90}
+                  """
+                : """
+                  {"occurredAt":"2026-11-08T23:59:59","temperatureCelsius":36.5}
+                  """;
+        var created = request("POST", path, writerId, body);
+        assertStatus(201, created);
+        var record = mapper.readTree(created.body()).path("data");
+        assertEquals("2026-11-08T23:59:59", record.path("occurredAt").asString());
+
+        var sameDay = request("GET", path + "?date=2026-11-08", readerId, null);
+        var nextDay = request("GET", path + "?date=2026-11-09", readerId, null);
+        assertStatus(200, sameDay);
+        assertStatus(200, nextDay);
+        assertEquals(record, mapper.readTree(sameDay.body()).path("data").path("records").get(0));
+        assertTrue(mapper.readTree(nextDay.body()).path("data").path("records").isEmpty());
+    }
+
+    @Test
+    void sharedTemperatureAcceptsTrailingZerosWithoutRounding() throws Exception {
+        var response = request("POST", recordsUrl(), ownerId, """
+                {"recordType":"TEMPERATURE","occurredAt":"2026-11-08T11:00:00","temperatureCelsius":36.500}
+                """);
+        assertStatus(201, response);
+        assertEquals(36.5, mapper.readTree(response.body()).path("data").path("temperatureCelsius").asDouble());
+    }
+
     @Test
     void feedingEndpointUsesSameStorageAndAuthorChecks() throws Exception {
         var response = request("POST","/api/v1/babies/"+babyId+"/feedings",writerId,
@@ -240,7 +273,7 @@ public class CareRecordIntegrationTest {
         create(ownerId, "TEMPERATURE", "2026-11-08T12:00:00", Map.of("temperatureCelsius", 36.8));
 
         var saved = request("POST", url, writerId, """
-                {"occurredAt":"2026-11-08T09:00:00","temperatureCelsius":36.5,
+                {"occurredAt":"2026-11-08T09:00:00","temperatureCelsius":36.50,
                  "note":"기상 후 측정","authorMemberId":%d}
                 """.formatted(ownerMemberId));
         var savedRecord = assertSuccessResponse(201, saved, "체온 기록을 등록했습니다.");
@@ -305,7 +338,7 @@ public class CareRecordIntegrationTest {
                 Map.of("temperatureCelsius", 36.5, "note", "기상 후 측정"));
         String url = temperaturesUrl() + "/" + record.path("recordId").asLong();
         var updated = request("PATCH", url, ownerId, """
-                {"temperatureCelsius":36.8}
+                {"temperatureCelsius":36.80}
                 """);
         var updatedRecord = assertSuccessResponse(200, updated, "체온 기록을 수정했습니다.");
         assertTrue(updatedRecord.isObject());
