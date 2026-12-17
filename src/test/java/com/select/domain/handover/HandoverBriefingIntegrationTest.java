@@ -458,15 +458,19 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
-    void doesNotSaveOrDisplayAContradictorySpokenTemperature() throws Exception {
+    void usesRecordedTemperatureWhenNarrativeContradictsIt() throws Exception {
         jdbc.update("INSERT INTO temperature_records(baby_id,temperature_celsius,measured_at) VALUES (?,36.5,?)",
                 babyId, LocalDate.now(SEOUL_ZONE).atTime(7, 0));
         when(generator.generate(any())).thenReturn("한 줄 정리: 체온은 삼십칠 도입니다.");
         when(generator.answer(any(), anyString())).thenReturn("체온은 삼십칠 도입니다.");
 
-        assertStatus(503, request("POST", briefingUrl(), ownerId));
+        var response = request("POST", briefingUrl(), ownerId);
+        assertStatus(200, response);
+        String summary = mapper.readTree(response.body()).path("data").path("summary").asString();
+        assertTrue(summary.contains("36.5°C"));
+        assertFalse(summary.contains("삼십칠 도"));
         assertStatus(503, ask(readerId, OVERVIEW_QUESTION));
-        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isPresent());
     }
 
     @Test
@@ -487,15 +491,17 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
-    void rejectsUnverifiedQuantitiesForBothBriefingAndOverview() throws Exception {
+    void savesRecordBasedBriefingButRejectsUnverifiedOverview() throws Exception {
         insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(10, 0), 83);
         when(generator.generate(any())).thenReturn("한 줄 정리: 오늘 수유는 9회, 총 999mL입니다.");
         when(generator.answer(any(), anyString())).thenReturn("오늘 수유는 아홉 번입니다.");
 
         var response = request("POST", briefingUrl(), ownerId);
-        assertStatus(503, response);
-        assertEquals("HANDOVER_BRIEFING_GENERATION_FAILED", mapper.readTree(response.body()).path("error").path("code").asString());
-        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+        assertStatus(200, response);
+        String summary = mapper.readTree(response.body()).path("data").path("summary").asString();
+        assertTrue(summary.contains("83mL"));
+        assertFalse(summary.contains("999mL"));
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isPresent());
         var answer = ask(readerId, OVERVIEW_QUESTION);
         assertStatus(503, answer);
         assertEquals("HANDOVER_QUESTION_UNAVAILABLE", mapper.readTree(answer.body()).path("error").path("code").asString());
