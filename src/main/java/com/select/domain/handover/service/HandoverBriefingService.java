@@ -14,6 +14,7 @@ import com.select.domain.baby.repository.BabyRepository;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.global.exception.BusinessException;
 import com.select.global.exception.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -26,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 
+@Slf4j
 @Service
 public class HandoverBriefingService {
 
@@ -70,12 +72,22 @@ public class HandoverBriefingService {
         String finalLine;
         try {
             finalLine = handoverBriefingGenerator.generate(facts);
+        } catch (HandoverBriefingGenerationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("handover_ai operation=briefing stage=generation reason=unexpected_error exceptionType={}",
+                    e.getClass().getSimpleName());
+            throw new HandoverBriefingGenerationException(e);
+        }
+        try {
             HandoverBriefingSummary.validateNarrative(finalLine, facts);
         } catch (RuntimeException e) {
+            log.warn("handover_ai operation=briefing stage=validation reason=invalid_narrative");
             throw new HandoverBriefingGenerationException(e);
         }
         String summary = HandoverBriefingSummary.cardLines(facts) + "\n" + finalLine;
         if (summary.length() > 8000) {
+            log.warn("handover_ai operation=briefing stage=validation reason=summary_length_limit");
             throw new HandoverBriefingGenerationException();
         }
         return transactions.execute(status -> {
