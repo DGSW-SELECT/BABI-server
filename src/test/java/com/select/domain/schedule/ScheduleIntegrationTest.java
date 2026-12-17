@@ -89,6 +89,21 @@ public class ScheduleIntegrationTest {
         assertStatus(403, request("POST", url(), writerId, body));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"\u00A0", "\u200B", "\u3164", " \u2060\uFEFF\t", "\u200D\uFE0F"})
+    void rejectsInvisibleTitlesWithoutCreatingASchedule(String title) throws Exception {
+        String body = mapper.writeValueAsString(Map.of(
+                "title", title, "scheduledDate", "2026-11-08", "scheduledTime", "10:00"));
+        assertStatus(400, request("POST", url(), ownerId, body));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM baby_schedules WHERE baby_id=?", Long.class, babyId));
+    }
+
+    @Test
+    void preservesVisibleTitlesIncludingEmoji() throws Exception {
+        String title = "가족 👨‍👩‍👧 일정";
+        assertEquals(title, create(ownerId, "2026-11-08", "10:00", title).path("title").asString());
+    }
+
     @Test
     void rejectsInvalidFieldsAndRanges() throws Exception {
         for (String body : new String[]{"{}", "{\"title\":\" \",\"scheduledDate\":\"2026-11-08\",\"scheduledTime\":\"10:00\"}",
