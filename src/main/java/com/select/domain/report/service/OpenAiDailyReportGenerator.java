@@ -3,6 +3,7 @@ package com.select.domain.report.service;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.domain.report.exception.DailyReportGenerationException;
 import com.select.global.exception.ErrorCode;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -30,20 +31,24 @@ public class OpenAiDailyReportGenerator {
     private final String model;
     private final HttpClient client;
     private final URI endpoint;
+    private final AiCallRateLimiter rateLimiter;
 
     @Autowired
     public OpenAiDailyReportGenerator(ObjectMapper mapper,
-            @Value("${openai.api-key:}") String apiKey, @Value("${openai.model:gpt-5-mini}") String model) {
+            @Value("${openai.api-key:}") String apiKey, @Value("${openai.model:gpt-5-mini}") String model,
+            AiCallRateLimiter rateLimiter) {
         this(mapper, apiKey, model, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
-                URI.create("https://api.openai.com/v1/responses"));
+                URI.create("https://api.openai.com/v1/responses"), rateLimiter);
     }
 
-    OpenAiDailyReportGenerator(ObjectMapper mapper, String apiKey, String model, HttpClient client, URI endpoint) {
+    OpenAiDailyReportGenerator(ObjectMapper mapper, String apiKey, String model, HttpClient client, URI endpoint,
+            AiCallRateLimiter rateLimiter) {
         this.mapper = mapper;
         this.apiKey = apiKey;
         this.model = model;
         this.client = client;
         this.endpoint = endpoint;
+        this.rateLimiter = rateLimiter;
     }
 
     public String generate(DailyReportFacts facts) {
@@ -55,6 +60,7 @@ public class OpenAiDailyReportGenerator {
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(30))
                     .header("Authorization", "Bearer " + apiKey).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
+            rateLimiter.acquire();
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) throw unavailable();
             var result = mapper.readTree(response.body());

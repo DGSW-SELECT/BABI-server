@@ -3,6 +3,7 @@ package com.select.domain.report.service;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.domain.report.exception.DailyReportGenerationException;
 import com.select.global.exception.ErrorCode;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +52,8 @@ class OpenAiDailyReportGeneratorTest {
             exchange.close();
         });
         server.start();
-        generator = new OpenAiDailyReportGenerator(mapper, "test-api-key", "gpt-5-mini", HttpClient.newHttpClient(), endpoint());
+        generator = new OpenAiDailyReportGenerator(mapper, "test-api-key", "gpt-5-mini",
+                HttpClient.newHttpClient(), endpoint(), new AiCallRateLimiter());
     }
 
     @AfterEach
@@ -74,7 +76,8 @@ class OpenAiDailyReportGeneratorTest {
 
     @Test
     void missingKeyNeverMakesNetworkRequest() {
-        var unconfigured = new OpenAiDailyReportGenerator(mapper, "", "gpt-5-mini", HttpClient.newHttpClient(), endpoint());
+        var unconfigured = new OpenAiDailyReportGenerator(mapper, "", "gpt-5-mini",
+                HttpClient.newHttpClient(), endpoint(), new AiCallRateLimiter());
         assertUnavailable(() -> unconfigured.generate(facts()));
         assertEquals(0, calls.get());
     }
@@ -108,7 +111,8 @@ class OpenAiDailyReportGeneratorTest {
         org.mockito.Mockito.when(client.send(org.mockito.ArgumentMatchers.any(HttpRequest.class),
                 org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
                 .thenThrow(new InterruptedException());
-        var interrupted = new OpenAiDailyReportGenerator(mapper, "test-api-key", "gpt-5-mini", client, endpoint());
+        var interrupted = new OpenAiDailyReportGenerator(mapper, "test-api-key", "gpt-5-mini",
+                client, endpoint(), new AiCallRateLimiter());
         try {
             assertUnavailable(() -> interrupted.generate(facts()));
             assertTrue(Thread.currentThread().isInterrupted());
@@ -123,7 +127,8 @@ class OpenAiDailyReportGeneratorTest {
         org.mockito.Mockito.when(client.send(org.mockito.ArgumentMatchers.any(HttpRequest.class),
                 org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
                 .thenThrow(new java.net.http.HttpTimeoutException("provider-secret-details"));
-        var timedOut = new OpenAiDailyReportGenerator(mapper, "test-api-key", "gpt-5-mini", client, endpoint());
+        var timedOut = new OpenAiDailyReportGenerator(mapper, "test-api-key", "gpt-5-mini",
+                client, endpoint(), new AiCallRateLimiter());
         var error = assertUnavailable(() -> timedOut.generate(facts()));
         assertFalse(error.getMessage().contains("provider-secret-details"));
         org.mockito.Mockito.verify(client, org.mockito.Mockito.times(1)).send(

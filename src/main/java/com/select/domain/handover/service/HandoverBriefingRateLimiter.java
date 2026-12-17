@@ -22,7 +22,7 @@ public class HandoverBriefingRateLimiter {
 
     public HandoverBriefingRateLimiter(
             StringRedisTemplate redis,
-            @Value("${BABI_HANDOVER_COOLDOWN_SECONDS:60}") int cooldownSeconds
+            @Value("${BABI_HANDOVER_COOLDOWN_SECONDS:1}") int cooldownSeconds
     ) {
         if (cooldownSeconds <= 0) {
             throw new IllegalArgumentException("Briefing cooldown must be positive");
