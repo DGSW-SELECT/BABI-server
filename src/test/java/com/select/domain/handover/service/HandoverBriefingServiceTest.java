@@ -40,7 +40,6 @@ class HandoverBriefingServiceTest {
     private HandoverBriefingGenerator generator;
     private BabyAccessRepository access;
     private BabyRepository babies;
-    private HandoverBriefingRateLimiter rateLimiter;
     private PlatformTransactionManager transactionManager;
     private HandoverBriefingService service;
 
@@ -51,14 +50,13 @@ class HandoverBriefingServiceTest {
         generator = mock(HandoverBriefingGenerator.class);
         access = mock(BabyAccessRepository.class);
         babies = mock(BabyRepository.class);
-        rateLimiter = mock(HandoverBriefingRateLimiter.class);
         transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         when(access.findMemberId(1L, 2L, "HANDOVER_WRITE", true, "CARE_READ")).thenReturn(Optional.of(10L));
         when(access.findMemberId(1L, 2L, "HANDOVER_READ", false)).thenReturn(Optional.of(10L));
         when(babies.findByIdForUpdate(2L)).thenReturn(Optional.of(mock(Baby.class)));
         service = new HandoverBriefingService(
-                briefings, records, generator, access, babies, rateLimiter, transactionManager);
+                briefings, records, generator, access, babies, transactionManager);
     }
 
     @Test
@@ -135,6 +133,19 @@ class HandoverBriefingServiceTest {
     }
 
     @Test
+    void rechecksQuestionReadPermissionBeforeReturningDirectAnswer() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        when(access.findMemberId(1L, 2L, "HANDOVER_READ", false, "CARE_READ"))
+                .thenReturn(Optional.of(10L), Optional.empty());
+        when(records.findToday(2L, today)).thenReturn(facts(today));
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.answerQuestion(1L, 2L, "오늘 총 몇 번 수유했어?"));
+
+        verifyNoInteractions(generator);
+    }
+
+    @Test
     void returnsLatestSavedBriefingToReader() {
         HandoverBriefing saved = briefing(LocalDate.of(2026, 10, 27), "저장된 브리핑");
         when(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(2L)).thenReturn(Optional.of(saved));
@@ -143,7 +154,7 @@ class HandoverBriefingServiceTest {
 
         assertEquals(LocalDate.of(2026, 10, 27), response.briefingDate());
         assertEquals("이전 전달 내용 · 2026-10-27\n저장된 브리핑", response.summary());
-        verifyNoInteractions(rateLimiter, records, generator);
+        verifyNoInteractions(records, generator);
     }
 
     @Test
@@ -152,24 +163,13 @@ class HandoverBriefingServiceTest {
 
         assertThrows(HandoverBriefingNotFoundException.class,
                 () -> service.getLatestBriefing(1L, 2L));
-        verifyNoInteractions(rateLimiter, records, generator);
+        verifyNoInteractions(records, generator);
     }
 
     @Test
     void deniesUserWithoutActionPermissionBeforeUsingRecordsOrAi() {
         assertThrows(AccessDeniedException.class, () -> service.createBriefing(99L, 2L));
         assertThrows(AccessDeniedException.class, () -> service.getLatestBriefing(99L, 2L));
-
-        verifyNoInteractions(rateLimiter, records, generator, briefings);
-    }
-
-    @Test
-    void rateLimitStopsRecordLookupGenerationAndStorage() {
-        org.mockito.Mockito.doThrow(new com.select.domain.handover.exception.HandoverBriefingRateLimitedException(60))
-                .when(rateLimiter).check(2L);
-
-        assertThrows(com.select.domain.handover.exception.HandoverBriefingRateLimitedException.class,
-                () -> service.createBriefing(1L, 2L));
 
         verifyNoInteractions(records, generator, briefings);
     }

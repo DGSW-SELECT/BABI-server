@@ -15,7 +15,7 @@
 1. 서울 기준 오늘 저장된 브리핑이 있으면 전달 당시의 내용을 보여 준다.
 2. 오늘 전달본이 없고 인수인계와 육아 기록 조회 권한이 모두 있으면 오늘의 울음·수면·체온·수유 기록을 확인한다.
    하나라도 있으면 과거 전달본보다 오늘 미리보기를 먼저 보여 준다. HTTP 200 응답의 `data.summary` 첫 줄에
-   `오늘 기록 미리보기 · 아직 전달된 브리핑이 없습니다.`를 표시한다. 조회는 AI 호출, 생성 제한 예약, 저장을 하지 않는다.
+   `오늘 기록 미리보기 · 아직 전달된 브리핑이 없습니다.`를 표시한다. 조회는 AI 호출이나 저장을 하지 않는다.
 3. 오늘 미리보기를 보여 줄 수 없고 이전 전달본이 있으면 `data.briefingDate`와 본문, 카드에 이전 날짜를 표시한다.
    과거 기저귀 카드는 응답에서만 뺀다. 마지막 한 줄에 기저귀가 포함되면 당시의 나머지 카드로 한 줄을 구성한다.
    보관한 원본은 변경하지 않는다. 화면 제목도 `briefingDate`에 맞춰 표시한다.
@@ -113,18 +113,17 @@ OpenAI 호출 중에는 DB 트랜잭션을 열어 두지 않으며, 저장 직�
 | 400 | 빈 입력이나 길이 초과면 입력을 수정한다. `HANDOVER_QUESTION_UNSUPPORTED`면 오늘의 기록에 대한 질문 예시를 보여 준다. |
 | 401 / 403 | 각각 재로그인 또는 선택한 아기의 조회 권한을 안내한다. |
 | 404 | `NO_DAILY_CARE_RECORD`면 오늘 육아 기록이 없다고 안내한다. |
-| 429 | `HANDOVER_QUESTION_RATE_LIMITED`면 `Retry-After`에 지정된 초만큼 기다린 뒤 다시 질문할 수 있다. |
 | 503 | `HANDOVER_QUESTION_UNAVAILABLE`면 잠시 후 다시 시도하도록 안내한다. |
 
-질문 횟수 제한은 보호자와 아기의 조합별로 적용한다. 기본 대기 시간은 1초이며 `BABI_HANDOVER_COOLDOWN_SECONDS`로 조정한다.
-기록 없음이나 AI 오류가 발생해도 이미 시작된 대기 시간은 유지된다. 브리핑 생성과 질문은 각각 따로 횟수를 계산한다.
+생성과 질문 API에는 사용자·아기별 재요청 제한이 없다. 외부 AI 호출은 공급자 요청 간격을 위해 서비스 전체에서 1초 간격을 둔다.
+반복 생성과 전체 요약 질문은 요청마다 OpenAI API 호출과 비용을 발생시킬 수 있다.
+항목별 질문은 서버가 기록에서 직접 답해 OpenAI를 호출하지 않는다. 화면에서 중복 제출을 방지한다.
 
 ### 인수 화면에서 질문에 답할 수 없다고 나올 때
 
 HTTP 503이면 먼저 응답의 `error.code`를 확인한다. `AUTH_SERVICE_UNAVAILABLE`는 질문 처리 전 인증 단계에서 발생하므로 인증 로그부터 확인한다.
 
-모든 질문은 Redis에서 요청 제한을 확인한다. 이 단계에서 실패하면 HTTP 503 `HANDOVER_QUESTION_UNAVAILABLE`를 반환한다.
-전체 요약을 포함한 질문은 AI가 응답하지 못한 경우에도 같은 오류를 반환한다. 운영 담당자는 아래 명령으로 발생 시각 전후의 실패 단계를 확인한다.
+전체 요약 질문은 AI가 응답하지 못하면 HTTP 503 `HANDOVER_QUESTION_UNAVAILABLE`를 반환한다. 운영 담당자는 아래 명령으로 발생 시각 전후의 실패 단계를 확인한다.
 
 ```bash
 sudo journalctl -u babi-server --since '15 minutes ago' --no-pager --grep='handover_ai operation=question'
@@ -132,37 +131,11 @@ sudo journalctl -u babi-server --since '15 minutes ago' --no-pager --grep='hando
 
 | 로그 | 확인할 곳과 조치 |
 |---|---|
-| `stage=redis` | 앱과 같은 접속 설정으로 Redis 연결과 만료 시간이 있는 쓰기를 확인한다. 연결 실패면 실행 상태·주소·포트를, 쓰기 실패면 계정의 쓰기 권한과 Redis 메모리 한도를 확인한다. |
 | `stage=openai`, `missing_api_key` 또는 `missing_model` | 운영 서비스가 읽는 `/etc/babi/app.env`의 `OPENAI_API_KEY`와 `OPENAI_MODEL` 설정을 확인한다. 값을 수정했다면 팀 배포 절차에 따라 서비스를 재시작해 적용한다. |
 | `stage=openai`, `httpStatus=401` | 운영 프로젝트의 키가 유효하고 해당 API 호출이 허용되는지 확인한다. 폐기됐거나 프로젝트가 다른 키라면 운영 설정에서 교체한다. |
 | `stage=openai`, `httpStatus=403` 또는 `404` | 프로젝트의 접근 제한과 지정한 모델 이름·이용 권한을 확인한다. |
 | `stage=openai`, `httpStatus=429` | `insufficient_quota`이면 프로젝트의 잔액·사용 한도를, `rate_limit_exceeded`이면 요청 빈도를 확인한다. 원인이 분류되지 않은 429는 운영 프로젝트에서 확인한다. |
-| `stage=openai`, `timeout`, `transport`, 또는 HTTP 5xx | 서버의 외부 HTTPS 연결과 공급자 상태를 확인한다. 일시 장애가 해소되면 질문 대기 시간이 지난 뒤 한 번 다시 시도한다. |
+| `stage=openai`, `timeout`, `transport`, 또는 HTTP 5xx | 서버의 외부 HTTPS 연결과 공급자 상태를 확인한다. 장애가 해소되면 다시 시도한다. |
 | `stage=openai`, `output_token_limit` | 공급자가 출력 토큰 한도에 도달했다. 같은 길이의 기록으로 모의 응답 테스트를 추가한 뒤 프롬프트와 출력 한도를 검토한다. |
 
-일반 `aws` 프로필의 Redis 기본값은 `127.0.0.1:6379`이다. 해당 호스트에서 아래 명령이 차례로 `PONG`, `OK`를 반환하는지 확인한다. 두 번째 명령은 실제 예약과 같은 형태로 진단 키 하나를 쓰며, 키는 10초 뒤에 만료된다. 별도 계정이나 `discord-demo` 프로필을 사용하면 앱이 쓰는 전용 접속 설정으로 검사한다.
-
-```bash
-redis-cli -h 127.0.0.1 -p 6379 PING
-redis-cli -h 127.0.0.1 -p 6379 SET "handover:question:cooldown:diagnostic:$(uuidgen)" 1 NX EX 10
-```
-
 팀에 공유할 값은 발생 시각, `stage`, `reason`, 그리고 표시된 경우 `httpStatus`다. OpenAI의 한도별 조치는 [공식 오류 코드 안내](https://developers.openai.com/api/docs/guides/error-codes)에 정리되어 있다.
-
-## 생성 제한
-
-POST /babi/api/babies/{babyId}/handover-briefings 에 적용한다.
-계정 활성 상태와 아기 권한을 확인한 후, 기록 조회 전에 Redis에서 생성 시도를 예약한다.
-
-- 기본 정책: 아기별 1초에 한 번. 같은 아기의 모든 보호자와 서버 인스턴스가 공유한다.
-- 환경변수: BABI_HANDOVER_COOLDOWN_SECONDS (양의 정수, 기본 1).
-- Redis의 만료 시간 포함 SET NX로 예약한다. 거부된 요청은 만료 시간을 연장하지 않는다.
-- 기록 없음, AI 실패, DB 저장 실패도 예약을 유지한다. 대기 후 재시도한다.
-- 제한 초과: HTTP 429, error.code = HANDOVER_BRIEFING_RATE_LIMITED.
-- 생성·질문 제한의 `Retry-After`는 Redis에 남은 시간을 초 단위로 올림한 값이다. 거절 직후 만료되면 1초를 안내한다.
-- 이 429는 서버의 아기별 생성 간격 제한이다. OpenAI 응답의 429는 HTTP 503과 HANDOVER_BRIEFING_GENERATION_FAILED로 반환한다.
-- Redis 장애 또는 결과 확인 불가: HTTP 503, error.code = HANDOVER_BRIEFING_UNAVAILABLE.
-- GET /babi/api/babies/{babyId}/handover-briefings/latest 는 이 제한을 적용하지 않는다.
-
-이 정책은 MVP 기본안이다. 프로젝트별 OpenAI 사용량·비용 제한은 배포 환경에서 별도로 설정한다.
-쿨다운보다 생성 시간이 길면 다음 요청과 실행이 겹칠 수 있으므로, 장시간 실행 전체를 잠그는 기능은 아니다.

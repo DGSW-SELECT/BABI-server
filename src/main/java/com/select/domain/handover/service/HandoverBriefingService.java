@@ -36,7 +36,6 @@ public class HandoverBriefingService {
     private final HandoverBriefingGenerator handoverBriefingGenerator;
     private final BabyAccessRepository babyAccessRepository;
     private final BabyRepository babyRepository;
-    private final HandoverBriefingRateLimiter rateLimiter;
     private final TransactionTemplate transactions;
 
     public HandoverBriefingService(
@@ -45,7 +44,6 @@ public class HandoverBriefingService {
             HandoverBriefingGenerator handoverBriefingGenerator,
             BabyAccessRepository babyAccessRepository,
             BabyRepository babyRepository,
-            HandoverBriefingRateLimiter rateLimiter,
             PlatformTransactionManager transactionManager
     ) {
         this.handoverBriefingRepository = handoverBriefingRepository;
@@ -53,7 +51,6 @@ public class HandoverBriefingService {
         this.handoverBriefingGenerator = handoverBriefingGenerator;
         this.babyAccessRepository = babyAccessRepository;
         this.babyRepository = babyRepository;
-        this.rateLimiter = rateLimiter;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -63,7 +60,6 @@ public class HandoverBriefingService {
             Long babyId
     ) {
         requireWriteAccess(userId, babyId);
-        rateLimiter.check(babyId);
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, today);
 
@@ -121,7 +117,6 @@ public class HandoverBriefingService {
         requireQuestionAccess(userId, babyId);
         List<Focus> topics = HandoverQuestionFocus.topicsFrom(question)
                 .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
-        rateLimiter.checkQuestion(babyId, userId);
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
         boolean overview = topics.contains(Focus.OVERVIEW);
         List<Focus> metrics = topics.stream().filter(topic -> topic != Focus.OVERVIEW).toList();
