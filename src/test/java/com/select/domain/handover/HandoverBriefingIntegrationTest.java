@@ -388,6 +388,34 @@ class HandoverBriefingIntegrationTest {
         assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            수유 수면 기록 알려줘 | 오늘 전체 수유 1회의 합계는 120mL입니다. 오늘 완료된 수면 1회의 합계는 45분입니다.
+            수면 수유 체온 울음 수유 기록 다 보여줘 | 오늘 완료된 수면 1회의 합계는 45분입니다. 오늘 전체 수유 1회의 합계는 120mL입니다. 오늘 체온 기록이 없습니다. 오늘 울음 기록이 없습니다.
+            """)
+    void answersSpaceSeparatedTopicsFromTheSelectedBabyOnly(String question, String expected) throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeedingsAcrossBabiesAndDates(today);
+        jdbc.update("INSERT INTO sleep_records(baby_id,sleep_start_at,sleep_end_at) VALUES (?,?,?)",
+                babyId, today.atTime(1, 0), today.atTime(1, 45));
+
+        var response = ask(readerId, mapper.writeValueAsString(Map.of("question", question)));
+
+        assertStatus(200, response);
+        assertEquals(expected, mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void rejectsTheWholeListWhenAnUnsupportedRequestIsIncluded() throws Exception {
+        var response = ask(readerId, "{\"question\":\"수유 수면 보호자 이름 알려줘\"}");
+
+        assertStatus(400, response);
+        assertEquals("HANDOVER_QUESTION_UNSUPPORTED",
+                mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
+    }
+
     @Test
     void multipleMetricsUseOnlyThePartOfSleepThatOverlapsTodayWithoutAi() throws Exception {
         LocalDateTime midnight = LocalDate.now(SEOUL_ZONE).atStartOfDay();
@@ -420,6 +448,7 @@ class HandoverBriefingIntegrationTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
+            전체로 알려줘 | 오늘 수유 기록이 있습니다.
             오늘 요약해 줘 | 오늘 수유 기록이 있습니다.
             하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
             오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.
