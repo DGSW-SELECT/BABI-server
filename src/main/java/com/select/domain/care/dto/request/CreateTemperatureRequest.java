@@ -15,4 +15,7 @@ public record CreateTemperatureRequest(
         BigDecimal temperatureCelsius,
         @Size(max = 5000) String note
 ) {
+    public CreateTemperatureRequest {
+        temperatureCelsius = CreateCareRecordRequest.normalizeTemperature(temperatureCelsius);
+    }
 }
