@@ -116,7 +116,7 @@ OpenAI 호출 중에는 DB 트랜잭션을 열어 두지 않으며, 저장 직�
 | 429 | `HANDOVER_QUESTION_RATE_LIMITED`면 `Retry-After`에 지정된 초만큼 기다린 뒤 다시 질문할 수 있다. |
 | 503 | `HANDOVER_QUESTION_UNAVAILABLE`면 잠시 후 다시 시도하도록 안내한다. |
 
-질문 횟수 제한은 보호자와 아기의 조합별로 적용한다. 기본 대기 시간은 60초이며 `BABI_HANDOVER_COOLDOWN_SECONDS`로 조정한다.
+질문 횟수 제한은 보호자와 아기의 조합별로 적용한다. 기본 대기 시간은 1초이며 `BABI_HANDOVER_COOLDOWN_SECONDS`로 조정한다.
 기록 없음이나 AI 오류가 발생해도 이미 시작된 대기 시간은 유지된다. 브리핑 생성과 질문은 각각 따로 횟수를 계산한다.
 
 ### 인수 화면에서 질문에 답할 수 없다고 나올 때
@@ -154,12 +154,13 @@ redis-cli -h 127.0.0.1 -p 6379 SET "handover:question:cooldown:diagnostic:$(uuid
 POST /babi/api/babies/{babyId}/handover-briefings 에 적용한다.
 계정 활성 상태와 아기 권한을 확인한 후, 기록 조회 전에 Redis에서 생성 시도를 예약한다.
 
-- 기본 정책: 아기별 60초에 한 번. 같은 아기의 모든 보호자와 서버 인스턴스가 공유한다.
-- 환경변수: BABI_HANDOVER_COOLDOWN_SECONDS (양의 정수, 기본 60).
+- 기본 정책: 아기별 1초에 한 번. 같은 아기의 모든 보호자와 서버 인스턴스가 공유한다.
+- 환경변수: BABI_HANDOVER_COOLDOWN_SECONDS (양의 정수, 기본 1).
 - Redis의 만료 시간 포함 SET NX로 예약한다. 거부된 요청은 만료 시간을 연장하지 않는다.
 - 기록 없음, AI 실패, DB 저장 실패도 예약을 유지한다. 대기 후 재시도한다.
 - 제한 초과: HTTP 429, error.code = HANDOVER_BRIEFING_RATE_LIMITED.
 - 생성·질문 제한의 `Retry-After`는 Redis에 남은 시간을 초 단위로 올림한 값이다. 거절 직후 만료되면 1초를 안내한다.
+- 이 429는 서버의 아기별 생성 간격 제한이다. OpenAI 응답의 429는 HTTP 503과 HANDOVER_BRIEFING_GENERATION_FAILED로 반환한다.
 - Redis 장애 또는 결과 확인 불가: HTTP 503, error.code = HANDOVER_BRIEFING_UNAVAILABLE.
 - GET /babi/api/babies/{babyId}/handover-briefings/latest 는 이 제한을 적용하지 않는다.
 

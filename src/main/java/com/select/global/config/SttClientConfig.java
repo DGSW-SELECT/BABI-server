@@ -3,6 +3,7 @@ package com.select.global.config;
 import com.select.domain.voice.client.FakeSttClient;
 import com.select.domain.voice.client.RestSttClient;
 import com.select.domain.voice.client.SttClient;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +19,7 @@ public class SttClientConfig {
     private static final int CONNECT_TIMEOUT_MILLIS = 5_000;
 
     @Bean
-    public SttClient sttClient(SttProperties properties, Environment environment) {
+    public SttClient sttClient(SttProperties properties, Environment environment, AiCallRateLimiter rateLimiter) {
         if (!properties.usesRealProvider()) {
             if (environment.matchesProfiles("aws")) {
                 throw new IllegalStateException("aws 프로필에서는 가짜 STT 제공자를 사용할 수 없습니다.");
@@ -39,6 +40,6 @@ public class SttClientConfig {
         RestClient restClient = RestClient.builder()
                 .requestFactory(requestFactory)
                 .build();
-        return new RestSttClient(restClient, properties);
+        return new RestSttClient(restClient, properties, rateLimiter);
     }
 }

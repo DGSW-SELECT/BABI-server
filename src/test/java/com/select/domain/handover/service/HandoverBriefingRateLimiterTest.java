@@ -29,7 +29,7 @@ class HandoverBriefingRateLimiterTest {
     private ValueOperations<String, String> values;
     private HandoverBriefingRateLimiter limiter;
     private static final String KEY = "handover:generate:cooldown:2";
-    private static final Duration COOLDOWN = Duration.ofSeconds(60);
+    private static final Duration COOLDOWN = Duration.ofSeconds(1);
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -37,15 +37,15 @@ class HandoverBriefingRateLimiterTest {
         redis = mock(StringRedisTemplate.class);
         values = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(values);
-        limiter = new HandoverBriefingRateLimiter(redis, 60);
+        limiter = new HandoverBriefingRateLimiter(redis, 1);
     }
 
     @Test
     void rejectsRepeatAndAllowsAfterReservationExpires() {
         when(values.setIfAbsent(KEY, "1", COOLDOWN)).thenReturn(true, false, true);
-        when(redis.getExpire(KEY, TimeUnit.MILLISECONDS)).thenReturn(59_999L);
+        when(redis.getExpire(KEY, TimeUnit.MILLISECONDS)).thenReturn(999L);
         assertDoesNotThrow(() -> limiter.check(2L));
-        assertEquals(60, assertThrows(HandoverBriefingRateLimitedException.class,
+        assertEquals(1, assertThrows(HandoverBriefingRateLimitedException.class,
                 () -> limiter.check(2L)).getRetryAfterSeconds());
         assertDoesNotThrow(() -> limiter.check(2L));
         verify(values, times(3)).setIfAbsent(KEY, "1", COOLDOWN);

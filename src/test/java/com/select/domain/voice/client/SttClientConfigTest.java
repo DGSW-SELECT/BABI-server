@@ -1,5 +1,6 @@
 package com.select.domain.voice.client;
 
+import com.select.global.ratelimit.AiCallRateLimiter;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.web.MockMultipartFile;
@@ -11,7 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SttClientConfigTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withUserConfiguration(com.select.global.config.SttClientConfig.class);
+            .withUserConfiguration(com.select.global.config.SttClientConfig.class)
+            .withBean(AiCallRateLimiter.class, AiCallRateLimiter::new);
 
     @Test
     void explicitFakeProviderCreatesFakeClient() {

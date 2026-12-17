@@ -5,6 +5,7 @@ import com.select.domain.voice.exception.InvalidAudioException;
 import com.select.domain.voice.exception.SttFailedException;
 import com.select.domain.voice.support.AudioFileSupport;
 import com.select.global.config.SttProperties;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ByteArrayResource;
@@ -27,10 +28,12 @@ public class RestSttClient implements SttClient {
 
     private final RestClient restClient;
     private final SttProperties properties;
+    private final AiCallRateLimiter rateLimiter;
 
-    public RestSttClient(RestClient restClient, SttProperties properties) {
+    public RestSttClient(RestClient restClient, SttProperties properties, AiCallRateLimiter rateLimiter) {
         this.restClient = restClient;
         this.properties = properties;
+        this.rateLimiter = rateLimiter;
     }
 
     @Override
@@ -55,6 +58,7 @@ public class RestSttClient implements SttClient {
             }
             body.add("response_format", "json");
 
+            rateLimiter.acquire();
             SttResponse response = restClient.post()
                     .uri(properties.baseUrl() + "/audio/transcriptions")
                     .contentType(MediaType.MULTIPART_FORM_DATA)
@@ -67,6 +71,9 @@ public class RestSttClient implements SttClient {
                 throw new SttFailedException("STT 응답이 비어 있습니다.");
             }
             return response;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SttFailedException("음성 변환이 취소되었습니다.", e);
         } catch (IOException e) {
             throw new InvalidAudioException("음성 파일을 읽을 수 없습니다.", e);
         } catch (RestClientResponseException e) {

@@ -4,6 +4,7 @@ import com.select.domain.voice.client.SttProvider;
 import com.select.domain.voice.client.dto.response.SttResponse;
 import com.select.domain.voice.exception.SttFailedException;
 import com.select.global.config.SttProperties;
+import com.select.global.ratelimit.AiCallRateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -44,7 +45,7 @@ class RestSttClientTest {
                 "https://api.openai.com/v1/", "test-key", "whisper-1", "ko", "분유 120ml 먹였어요",
                 Duration.ofSeconds(30)
         );
-        sttClient = new RestSttClient(builder.build(), properties);
+        sttClient = new RestSttClient(builder.build(), properties, new AiCallRateLimiter());
     }
 
     @Test
@@ -115,7 +116,8 @@ class RestSttClientTest {
                         SttProvider.OPENAI,
                         "https://api.openai.com/v1", " ", "whisper-1", "ko",
                         "분유 120ml 먹였어요", Duration.ofSeconds(30)
-                )
+                ),
+                new AiCallRateLimiter()
         );
         MockMultipartFile audio = new MockMultipartFile(
                 "audio", "voice.mp3", "audio/mpeg", "audio".getBytes(StandardCharsets.UTF_8)

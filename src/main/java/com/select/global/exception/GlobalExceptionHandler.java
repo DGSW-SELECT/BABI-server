@@ -22,7 +22,6 @@ import com.select.domain.user.exception.PasswordMismatchException;
 import com.select.domain.voice.exception.AudioTooLargeException;
 import com.select.domain.voice.exception.InvalidAudioException;
 import com.select.domain.voice.exception.SttFailedException;
-import com.select.domain.voice.exception.SttRequestRateLimitException;
 import com.select.domain.voice.exception.VoiceInputNotFoundException;
 import com.select.global.response.ApiError;
 import com.select.global.response.ApiResponse;
@@ -234,11 +233,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 ErrorCode.BABY_SELECTION_REQUIRED,
                 List.of()
         );
-    }
-
-    @ExceptionHandler(SttRequestRateLimitException.class)
-    public ResponseEntity<ApiResponse<Void>> handleSttRequestRateLimit(SttRequestRateLimitException e) {
-        return createErrorResponse(e.getErrorCode(), List.of());
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
