@@ -215,6 +215,31 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
+    void latestMakesAllFourOldCardsReadableWithoutRewritingStoredText() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        String saved = """
+                - 수유: 기록 0회
+                - 수면: 진행 중 1회
+                - 체온: 측정 기록 없음
+                + 기저귀: 기록 0회
+                - 울음: 기록 0회
+                한 줄 정리: 수면 중입니다.""";
+        insertBriefing(today, today.atTime(7, 0), saved);
+
+        var latest = request("GET", briefingUrl() + "/latest", readerId);
+
+        assertStatus(200, latest);
+        assertEquals("""
+                수유: 기록 0회
+                수면: 진행 중 1회
+                체온: 측정 기록 없음
+                울음: 기록 0회
+                한 줄 정리: 수면 중입니다.""", mapper.readTree(latest.body()).path("data").path("summary").asString());
+        assertEquals(saved, briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).orElseThrow().getSummary());
+        verifyNoInteractions(generator, rateLimiter);
+    }
+
+    @Test
     void latestHidesTheOldDiaperCardWithoutChangingTheSavedBriefing() throws Exception {
         LocalDate yesterday = LocalDate.now(SEOUL_ZONE).minusDays(1);
         String stored = "수유: 2회 · 총 240mL\n기저귀: 1회\n한 줄 정리: 수유와 기저귀 기록이 있습니다.";
@@ -395,6 +420,7 @@ class HandoverBriefingIntegrationTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
+            오늘 요약해 줘 | 오늘 수유 기록이 있습니다.
             하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
             오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.
             오늘 체온 몇 번 쟀어? 그리고 하루 기록을 정리해 주세요 | 오늘 체온 기록이 없습니다.
@@ -431,6 +457,35 @@ class HandoverBriefingIntegrationTest {
         var response = ask(ownerId, OVERVIEW_QUESTION);
         assertStatus(404, response);
         assertEquals("NO_DAILY_CARE_RECORD", mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void doesNotSaveOrDisplayAContradictorySpokenTemperature() throws Exception {
+        jdbc.update("INSERT INTO temperature_records(baby_id,temperature_celsius,measured_at) VALUES (?,36.5,?)",
+                babyId, LocalDate.now(SEOUL_ZONE).atTime(7, 0));
+        when(generator.generate(any())).thenReturn("한 줄 정리: 체온은 삼십칠 도입니다.");
+        when(generator.answer(any(), anyString())).thenReturn("체온은 삼십칠 도입니다.");
+
+        assertStatus(503, request("POST", briefingUrl(), ownerId));
+        assertStatus(503, ask(readerId, OVERVIEW_QUESTION));
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void combinedQuestionAndShortSleepAreAnsweredFromRecords() throws Exception {
+        var start = LocalDate.now(SEOUL_ZONE).atTime(6, 0);
+        jdbc.update("INSERT INTO sleep_records(baby_id,sleep_start_at,sleep_end_at) VALUES (?,?,?)",
+                babyId, start, start.plusSeconds(30));
+
+        var combined = ask(readerId, "{\"question\":\"오늘 체온, 그리고 울음 알려줘\"}");
+        assertStatus(200, combined);
+        assertEquals("오늘 체온 기록이 없습니다. 오늘 울음 기록이 없습니다.",
+                mapper.readTree(combined.body()).path("data").path("answer").asString());
+        var shortSleep = ask(readerId, "{\"question\":\"오늘 얼마나 잤어?\"}");
+        assertStatus(200, shortSleep);
+        assertEquals("오늘 완료된 수면 1회는 1분 미만입니다.",
+                mapper.readTree(shortSleep.body()).path("data").path("answer").asString());
         verifyNoInteractions(generator);
     }
 

@@ -5,22 +5,30 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public class ScheduleRepository {
     private final JdbcTemplate jdbc;
-    public ScheduleRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final Clock clock;
+
+    public ScheduleRepository(JdbcTemplate jdbc, Clock clock) {
+        this.jdbc = jdbc;
+        this.clock = clock;
+    }
 
     public ScheduleResponse save(Long babyId, Long memberId, String title, LocalDate date, LocalTime time, String memo) {
         var keys = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             var statement = connection.prepareStatement("""
-                    INSERT INTO baby_schedules (baby_id, author_member_id, title, scheduled_date, scheduled_time, memo)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO baby_schedules
+                        (baby_id, author_member_id, title, scheduled_date, scheduled_time, memo, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, new String[]{"id"});
             statement.setLong(1, babyId);
             statement.setLong(2, memberId);
@@ -28,13 +36,30 @@ public class ScheduleRepository {
             statement.setObject(4, date);
             statement.setObject(5, time);
             statement.setString(6, memo);
+            statement.setObject(7, LocalDateTime.now(clock).withNano(0));
             return statement;
         }, keys);
-        return jdbc.queryForObject("""
+        return findById(babyId, keys.getKey().longValue()).orElseThrow();
+    }
+
+    public Optional<ScheduleResponse> findById(Long babyId, Long scheduleId) {
+        return jdbc.query("""
                 SELECT id, baby_id, author_member_id, title, scheduled_date, scheduled_time, memo, created_at
                 FROM baby_schedules
-                WHERE id = ?
-                """, this::map, keys.getKey().longValue());
+                WHERE baby_id = ? AND id = ?
+                """, this::map, babyId, scheduleId).stream().findFirst();
+    }
+
+    public int update(Long babyId, Long scheduleId, String title, LocalDate date, LocalTime time, String memo) {
+        return jdbc.update("""
+                UPDATE baby_schedules
+                   SET title = ?, scheduled_date = ?, scheduled_time = ?, memo = ?
+                 WHERE baby_id = ? AND id = ?
+                """, title, date, time, memo, babyId, scheduleId);
+    }
+
+    public int delete(Long babyId, Long scheduleId) {
+        return jdbc.update("DELETE FROM baby_schedules WHERE baby_id = ? AND id = ?", babyId, scheduleId);
     }
 
     public List<ScheduleResponse> find(Long babyId, LocalDate from, LocalDate to) {

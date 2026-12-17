@@ -20,7 +20,7 @@ public final class HandoverQuestionFocus {
             + "|(?:이었|였)(?:나요|어요|어|는지)|인가요|인지|이에요|예요|이야|어땠(?:나요|어요|어)|어때요?"
             + "|궁금(?:해요?|합니다)|되나요|돼요?|됐어(?:요)?|는지|을까요?|더라|나요|어요|지요?|죠|니|어|야|요)$");
     private static final Pattern PARTICLE = Pattern.compile("(?:은|는|을|를|이|가)$");
-    private static final Pattern JOIN = Pattern.compile("그리고|이랑|[과와랑,·/]|하고"
+    private static final Pattern JOIN = Pattern.compile("(?:, ?)?그리고|이랑|[과와랑,·/]|하고"
             + "|(?<=먹|먹었|먹였|잤|울었|했)고");
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern PUNCTUATION = Pattern.compile("[?!.~]+$");
@@ -93,6 +93,11 @@ public final class HandoverQuestionFocus {
         for (String clause : JOIN.split(text, -1)) {
             String subject = PUNCTUATION.matcher(clause.strip()).replaceFirst("");
             subject = CONTEXT.matcher(subject).replaceAll("").replace(" ", "");
+            // '오늘 요약해 줘'에서는 요청 동사 자체가 유일한 주제다.
+            if (REQUEST.matcher(subject).matches() && (subject.contains("요약") || subject.contains("정리"))) {
+                topics.add(Focus.OVERVIEW);
+                continue;
+            }
             subject = REQUEST.matcher(subject).replaceFirst("");
             subject = ENDING.matcher(subject).replaceFirst("");
             subject = PARTICLE.matcher(subject).replaceFirst("");

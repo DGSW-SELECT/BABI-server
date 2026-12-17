@@ -42,6 +42,8 @@
 | DELETE | `/api/v1/babies/{babyId}/temperatures/{recordId}` | 체온 기록 삭제 (`200`) |
 | GET | `/api/v1/babies/{babyId}/records` | 날짜별 기록 통합 조회 (`200`) |
 
+기록 시각은 시간대 정보가 없는 현지 시각으로 저장하고, 조회할 때도 같은 날짜와 시각을 사용한다. 예를 들어 11월 8일 23시 59분에 등록한 체온은 8일 조회에만 포함된다. 자정을 넘긴 수면은 겹치는 날짜마다 조회되며 하루 통계에는 해당 날짜에 속하는 시간만 포함된다.
+
 기록 등록 예시:
 
 ```json
@@ -100,7 +102,7 @@
 }
 ```
 
-`occurredAt`과 `temperatureCelsius`는 필수이며 `note`는 선택이다. 성공 응답의 `data`는 `recordType: "TEMPERATURE"`인 공동 기록 항목이다.
+`occurredAt`과 `temperatureCelsius`는 필수이며 `note`는 선택이다. 공동 기록의 체온 등록과 체온 전용 등록·수정 API는 `36.50`처럼 소수점 뒤의 불필요한 0을 제외하면 소수점 한 자리 이내인 값을 허용한다. `36.55`처럼 실제로 두 자리 정밀도가 필요한 값은 `400`이다. 성공 응답의 `data`는 `recordType: "TEMPERATURE"`인 공동 기록 항목이다.
 
 `GET /api/v1/babies/{babyId}/temperatures?date=2026-11-08`은 해당 날짜의 체온 기록만 반환한다. 날짜는 필수이며 `authorMemberId`, `page`, `size`는 선택이다. `data`에는 `records`, `page`, `size`, `hasNext`가 들어간다. 기록이 없으면 `records`는 빈 배열이다. 두 경로 모두 기존 JWT·공동 기록 권한 검사와 `temperature_records` 테이블을 사용한다.
 
