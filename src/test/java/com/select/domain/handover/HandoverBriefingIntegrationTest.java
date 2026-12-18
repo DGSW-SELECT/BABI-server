@@ -64,6 +64,7 @@ class HandoverBriefingIntegrationTest {
 
     private static final String FEEDING_QUESTION = "{\"question\":\"오늘 수유량은 얼마야?\"}";
     private static final String FEEDING_COUNT_QUESTION = "{\"question\":\"오늘 총 몇 번 수유했어?\"}";
+    private static final String FEEDING_DETAILS_QUESTION = "{\"question\":\"수유기록을 각각 보여줘\"}";
     private static final String OVERVIEW_QUESTION = "{\"question\":\"하루 기록을 정리해 주세요\"}";
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
 
@@ -369,6 +370,90 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
+    void listsEachFeedingInTimeOrderForOnlyTheSelectedBabyAndDay() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeeding(babyId, today.atTime(23, 59, 59), 90);
+        insertFeedingsAcrossBabiesAndDates(today);
+        jdbc.update("""
+                INSERT INTO feeding_records (baby_id, feeding_type, amount_ml, occurred_at, note)
+                VALUES (?, 'BREAST_MILK', NULL, ?, '비공개 메모')
+                """, babyId, today.atTime(9, 5));
+
+        var response = ask(readerId, FEEDING_DETAILS_QUESTION);
+
+        assertStatus(200, response);
+        var data = mapper.readTree(response.body()).path("data");
+        assertEquals(today.toString(), data.path("recordDate").asString());
+        assertEquals("""
+                오늘 수유 기록 3건
+                1. 00:00 · 분유 · 120mL
+                2. 09:05 · 모유 · 수유량 미기록
+                3. 23:59 · 분유 · 90mL""", data.path("answer").asString());
+        verifyNoInteractions(generator);
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void keepsTiedAndIdenticalFeedingsAndDistinguishesZeroFromMissing() throws Exception {
+        LocalDateTime time = LocalDate.now(SEOUL_ZONE).atTime(14, 20);
+        jdbc.update("""
+                INSERT INTO feeding_records (baby_id, feeding_type, amount_ml, occurred_at) VALUES
+                (?, 'BABY_FOOD', 0, ?), (?, NULL, NULL, ?), (?, 'OTHER', 55, ?), (?, 'OTHER', 55, ?)
+                """, babyId, time, babyId, time, babyId, time, babyId, time);
+
+        var response = ask(ownerId, FEEDING_DETAILS_QUESTION);
+
+        assertStatus(200, response);
+        assertEquals("""
+                오늘 수유 기록 4건
+                1. 14:20 · 이유식 · 0mL
+                2. 14:20 · 종류 미기록 · 수유량 미기록
+                3. 14:20 · 기타 · 55mL
+                4. 14:20 · 기타 · 55mL""", mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void returnsDetailsAlongsideRequestedStatisticsWithoutCallingAi() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(9, 30), 110);
+        var response = ask(readerId, "{\"question\":\"수유 기록 한 건씩 보여주고 수면 시간도 알려줘\"}");
+        assertStatus(200, response);
+        assertEquals("""
+                오늘 수유 기록 1건
+                1. 09:30 · 분유 · 110mL
+                오늘 수면 기록이 없습니다.""", mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void keepsNoRecordsAndNoFeedingAnswersDistinct() throws Exception {
+        var emptyDay = ask(ownerId, FEEDING_DETAILS_QUESTION);
+        assertStatus(404, emptyDay);
+        assertEquals("NO_DAILY_CARE_RECORD", mapper.readTree(emptyDay.body()).path("error").path("code").asString());
+
+        insertDiaper(LocalDate.now(SEOUL_ZONE).atTime(7, 0));
+        var noFeedings = ask(ownerId, FEEDING_DETAILS_QUESTION);
+        assertStatus(200, noFeedings);
+        assertEquals("오늘 수유 기록이 없습니다.",
+                mapper.readTree(noFeedings.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void rejectsFeedingDetailsWithoutBothReadPermissions() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        assertStatus(401, ask(null, FEEDING_DETAILS_QUESTION));
+        assertStatus(403, ask(outsiderId, FEEDING_DETAILS_QUESTION));
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        assertStatus(403, ask(readerId, FEEDING_DETAILS_QUESTION));
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+        assertStatus(403, ask(readerId, FEEDING_DETAILS_QUESTION));
+        verifyNoInteractions(generator);
+    }
+
+    @Test
     void viewerCanAskAboutOnlyThisBabysTodayRecordsWithoutAnExistingBriefing() throws Exception {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         insertFeedingsAcrossBabiesAndDates(today);
@@ -449,6 +534,7 @@ class HandoverBriefingIntegrationTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             전체로 알려줘 | 오늘 수유 기록이 있습니다.
+            수유 기록을 각각 보여주고 하루 기록을 정리해 주세요 | 1. 00:00 · 분유 · 120mL
             오늘 요약해 줘 | 오늘 수유 기록이 있습니다.
             하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
             오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.

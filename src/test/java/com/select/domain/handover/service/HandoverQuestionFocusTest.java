@@ -78,7 +78,20 @@ class HandoverQuestionFocusTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
+            "수유기록을 각각 보여줘", "수유 기록 각각 알려 줘", "오늘 수유 내역을 한 건씩 보여 주세요.",
+            "수유량을 각각 알려줘", "오늘 하루 수유 기록을 각각 보여줘", "수유 기록 하나씩 보여줄래?",
+            "오늘 아기 수유 기록을 시간순으로 보여줘", "수유 내역 개별로 부탁해", "수유한 기록 건별로 알려줘",
+            "오늘 수유기록별로 알려줘", "각각의 수유 기록을 보여줘", "수유 기록을 회차별로 보고 싶어",
+            "수유 기록들을 각각 다 보여 줘", "수유　기록을\n각각 보여줘!", "수유 기록을 한 개씩 보여줘"
+    })
+    void recognizesExplicitRequestsForIndividualFeedings(String question) {
+        assertEquals(List.of(Focus.FEEDING_DETAILS), HandoverQuestionFocus.topicsFrom(question).orElseThrow());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
             "수유 수면 기록 알려줘", "수유 수면", "수유수면기록알려줘", "수유 + 수면",
+            "수유와 수면 각각 알려줘", "수유 수면 기록 각각 보여줘",
             "수유랑 수면 둘 다 보여줄래?", "오늘 수유 기록이랑 수면 기록 같이 보고 싶어",
             "수유 및 수면 기록을 알려주세요", "수유랑 수면 같이 알려줘", "수유 수면 수유 기록",
             "수유 수면 전체로 알려줘", "수유 내역, 수면 내역 정리 부탁해", "수유와 수면에 대해 알려줘",
@@ -130,6 +143,16 @@ class HandoverQuestionFocusTest {
             오늘 울음소리 기록이랑 수유 기록 | CRYING FEEDING
             수유량, 수면시간, 평균 체온 기록을 알려줘 | FEEDING_TOTAL SLEEP_DURATION TEMP_AVERAGE
             오늘 밥 먹었어? | FEEDING
+            수유기록을 보여줘 | FEEDING
+            수면과 수유 기록 각각 알려줘 | SLEEPING FEEDING
+            체온과 수유량 각각 알려줘 | TEMPERATURE FEEDING_TOTAL
+            수면과 수유 기록을 각각 보여줘 | SLEEPING FEEDING_DETAILS
+            수유 기록 한 건 한 건 알려줘 | FEEDING_DETAILS
+            수유 기록 전체를 알려줘 | FEEDING
+            오늘 수유기록을 각각 보여주고 체온도 알려줘 | FEEDING_DETAILS TEMPERATURE
+            수유 기록 각각 보여주고 수면 시간도 알려줘 | FEEDING_DETAILS SLEEP_DURATION
+            수유량 합계와 수유 기록을 각각 보여줘 | FEEDING_TOTAL FEEDING_DETAILS
+            수유 기록 건별로, 수유 기록 각각 알려줘 | FEEDING_DETAILS
             오늘 수면 몇 시간 정도 했어? | SLEEP_DURATION
             오늘 수면은 어떤가요? | SLEEPING
             오늘 수유량이 어떻게 되죠? | FEEDING_TOTAL
@@ -149,6 +172,8 @@ class HandoverQuestionFocusTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "수유 수면 어제 체온", "수유 수면 약 처방 알려줘", "수유 체온 정상인지 알려줘",
+            "어제 수유기록을 각각 보여줘", "수유기록을 각각 보여주고 보호자 이름 알려줘",
+            "수유 기록 하나씩, 지난주 수면 시간", "수유 기록 각각 보여주고 메모 알려줘",
             "수유와 보호자 이름 전체로 알려줘", "지난주 전체로 알려줘", "메모 전부 알려줘",
             "수유량 수면 시간 어제 기록", "수면 약을 몇 번 먹었어?", "체온 + + 수유", "수유 /",
             "수유 기록은 빼고 수면", "수유 어제 수면 알려줘", "수유 수면 암호 알려줘",
