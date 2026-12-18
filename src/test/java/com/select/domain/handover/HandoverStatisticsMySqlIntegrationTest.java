@@ -2,6 +2,7 @@ package com.select.domain.handover;
 
 import com.select.domain.baby.entity.Baby;
 import com.select.domain.baby.repository.BabyRepository;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Feeding;
 import com.select.domain.handover.repository.HandoverStatisticsRepository;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import com.select.domain.user.entity.User;
@@ -17,6 +18,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -64,5 +67,8 @@ class HandoverStatisticsMySqlIntegrationTest {
 
         assertEquals(new DailyReportFacts(date, 2, 2, 190, 2, 0, 60, 1, 36.5, 36.5, 36.5, 0, 0),
                 statistics.findDailyFacts(babyId, date));
+        assertEquals(List.of(new Feeding(LocalTime.MIDNIGHT, "FORMULA", 80),
+                        new Feeding(LocalTime.of(23, 59, 59), "BREAST_MILK", 110)),
+                statistics.findFeedings(babyId, date));
     }
 }

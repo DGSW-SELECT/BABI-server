@@ -48,6 +48,9 @@ public final class HandoverQuestionFocus {
     private static final String AMOUNT = "(?:총)?(?:얼마나|얼만큼|얼마|몇ml|몇미리|몇밀리(?:리터)?|몇cc|몇씨씨)(?:나|정도)?";
     private static final String DURATION = "(?:총)?(?:시간|몇시간|몇분|얼마나|얼만큼)(?:동안|정도)?";
     private static final String EAT = "(?:먹었|먹였|먹|마셨)";
+    private static final String FEEDING_RECORDS = "(?:수유(?:한)?(?:기록|내역)(?:들)?|수유[량양])(?:을|를|은|는|도)?";
+    private static final String PER_RECORD = "(?:각각|하나씩|하나하나|한(?:건|개|번)씩|한건한건"
+            + "|건별로|개별로|회차별로|시간순으로|따로(?:따로)?)";
 
     enum Focus {
         OVERVIEW("오늘 기록의 항목별 요약", ALL + "|(?:거|꺼|것|기록|내용)" + ALL
@@ -56,6 +59,8 @@ public final class HandoverQuestionFocus {
         FEEDING_COUNT("수유 기록 횟수", metricQuestion(FEED, COUNT, "(?:했|" + EAT + ")")
                 + "|" + COUNT + EAT),
         FEEDING_MEASURED("수유량을 측정한 건수", "수유[량양]을?(?:기록|측정)한(?:건수|횟수)|(?:측정한|측정된)수유(?:횟수|건수)"),
+        FEEDING_DETAILS("수유 기록별 시각과 종류, 수유량", FEEDING_RECORDS + PER_RECORD
+                + "|" + PER_RECORD + "의?" + FEEDING_RECORDS + "|수유(?:기록|내역)별로"),
         FEEDING_TOTAL("측정한 전체 수유량 합계와 측정 건수",
                 "(?:총)?(?:먹은|먹인)?" + FEED + "(?:총)?(?:량|양)(?:은|이)?(?:" + AMOUNT + ")?"
                         + "|" + metricQuestion(FEED, AMOUNT, EAT) + "|" + AMOUNT + EAT
@@ -114,7 +119,8 @@ public final class HandoverQuestionFocus {
         text = FEEDING_PAIR.matcher(text).replaceAll("수유");
         Set<Focus> topics = new LinkedHashSet<>();
         for (String clause : JOIN.split(text, -1)) {
-            String subject = subjectOf(clause);
+            boolean hasOtherTopic = !topics.isEmpty() && !topics.contains(Focus.FEEDING_DETAILS);
+            String subject = subjectOf(clause, hasOtherTopic);
             Optional<Focus> single = classify(subject);
             if (single.isPresent()) {
                 topics.add(single.get());
@@ -125,7 +131,7 @@ public final class HandoverQuestionFocus {
         return Optional.of(List.copyOf(topics));
     }
 
-    private static String subjectOf(String clause) {
+    private static String subjectOf(String clause, boolean hasOtherTopic) {
         String subject = PUNCTUATION.matcher(clause.strip()).replaceFirst("");
         subject = CONTEXT.matcher(subject).replaceAll("").replace(" ", "");
         Matcher request = REQUEST.matcher(subject);
@@ -138,13 +144,21 @@ public final class HandoverQuestionFocus {
         // '전체로 알려줘'는 하루 전체, '수유 수면 전체로 알려줘'는 요청한 두 항목만 조회한다.
         Matcher qualifier = QUALIFIER.matcher(subject);
         while (qualifier.find() && qualifier.start() > 0 && !Focus.OVERVIEW.wording.matcher(subject).matches()) {
+            // '수면과 수유 기록 각각'은 두 항목의 요약이다. 복합 질문에서는 '수유 기록을 각각'으로 구분한다.
+            if ((!hasOtherTopic || subject.endsWith("을각각") || subject.endsWith("를각각"))
+                    && Focus.FEEDING_DETAILS.wording.matcher(withoutDayPrefix(clause, subject)).matches()) {
+                break;
+            }
             subject = subject.substring(0, qualifier.start());
             qualifier.reset(subject);
         }
         if (clause.contains("오늘") && subject.matches(HOW_WAS_TODAY)) {
             return "하루";
         }
-        subject = ENDING.matcher(subject).replaceFirst("");
+        return withoutDayPrefix(clause, ENDING.matcher(subject).replaceFirst(""));
+    }
+
+    private static String withoutDayPrefix(String clause, String subject) {
         // '오늘 하루'에 한해 당일로 해석하고, '최근 하루'처럼 범위가 다른 표현은 유지한다.
         if (clause.contains("오늘") && subject.startsWith("하루") && subject.length() > 2) {
             subject = subject.replaceFirst("^하루(?:동안|에)?", "");

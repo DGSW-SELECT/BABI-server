@@ -1,5 +1,6 @@
 package com.select.domain.handover.repository;
 
+import com.select.domain.handover.dto.HandoverQuestionRecords.Feeding;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -7,6 +8,7 @@ import org.springframework.stereotype.Repository;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Repository
 public class HandoverStatisticsRepository {
@@ -44,6 +46,17 @@ public class HandoverStatisticsRepository {
                         rs.getObject("min_celsius", Double.class), rs.getObject("max_celsius", Double.class),
                         rs.getLong("diapers"), rs.getLong("cries")),
                 babyId, start, end, babyId, start, end, babyId, start, end);
+    }
+
+    public List<Feeding> findFeedings(Long babyId, LocalDate date) {
+        return jdbc.query("""
+                SELECT occurred_at, feeding_type, amount_ml
+                FROM feeding_records
+                WHERE baby_id = ? AND occurred_at >= ? AND occurred_at < ?
+                ORDER BY occurred_at, id
+                """, (rs, row) -> new Feeding(rs.getObject("occurred_at", LocalDateTime.class).toLocalTime(),
+                rs.getString("feeding_type"), rs.getObject("amount_ml", Integer.class)),
+                babyId, date.atStartOfDay(), date.plusDays(1).atStartOfDay());
     }
 
     private SleepTotals findSleep(Long babyId, LocalDateTime start, LocalDateTime end) {
