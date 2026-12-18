@@ -729,6 +729,99 @@ class HandoverBriefingIntegrationTest {
         assertEquals("string", schema.path("properties").path("question").path("type").asString());
     }
 
+    @Test
+    void listsTemperaturesInTimeOrderForOnlyTheSelectedBabyAndSeoulDay() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDateTime start = today.atStartOfDay();
+        Long otherBabyId = babies.createBaby(
+                new BabyCreateRequest("다른 아기", today.minusMonths(6)), outsiderId).babyId();
+        jdbc.update("""
+                INSERT INTO temperature_records (baby_id, measured_at, temperature_celsius, note) VALUES
+                (?, ?, 36.7, NULL), (?, ?, 36.5, NULL), (?, ?, 37.0, '비공개 메모'),
+                (?, ?, 38.1, NULL), (?, ?, 38.2, NULL), (?, ?, 38.3, NULL)
+                """, babyId, today.atTime(23, 59, 59), babyId, start, babyId, today.atTime(9, 5),
+                babyId, start.minusSeconds(1), babyId, start.plusDays(1), otherBabyId, start);
+
+        assertDetailAnswer("체온 기록을 각각 보여줘", """
+                오늘 체온 기록 3건
+                1. 00:00 · 36.5°C
+                2. 09:05 · 37.0°C
+                3. 23:59 · 36.7°C""");
+    }
+
+    @Test
+    void clipsOvernightSleepToTodayAndLeavesOngoingSleepOpen() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDateTime start = today.atStartOfDay();
+        jdbc.update("""
+                INSERT INTO sleep_records (baby_id, sleep_start_at, sleep_end_at) VALUES
+                (?, ?, NULL), (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, NULL)
+                """, babyId, today.atTime(12, 0), babyId, today.atTime(8, 5), today.atTime(9, 35),
+                babyId, start.minusMinutes(30), start.plusMinutes(20),
+                babyId, start.minusHours(2), start, babyId, start.plusDays(1));
+
+        assertDetailAnswer("수면 기록을 각각 보여줘", """
+                오늘 수면 기록 3건
+                1. 00:00~00:20 · 20분 (오늘 구간)
+                2. 08:05~09:35 · 1시간 30분
+                3. 12:00~ · 진행 중""");
+    }
+
+    @Test
+    void preservesTiedCryRecordsWithoutExposingRawLabelsAudioOrNotes() throws Exception {
+        LocalDateTime time = LocalDate.now(SEOUL_ZONE).atTime(10, 0);
+        jdbc.update("""
+                INSERT INTO cry_records (baby_id, occurred_at, cry_type, audio_url, note) VALUES
+                (?, ?, 'HUNGER', 'https://example.invalid/private', '비공개 메모'),
+                (?, ?, '임의 입력값', NULL, NULL), (?, ?, 'PAIN', NULL, NULL)
+                """, babyId, time, babyId, time, babyId, time.minusDays(1));
+
+        assertDetailAnswer("울음 기록을 하나씩 보여줘", """
+                오늘 울음 기록 2건
+                1. 10:00 · 배고픔
+                2. 10:00 · 유형 미기록""");
+    }
+
+    @Test
+    void protectsIndividualRecordsAndReportsMissingMeasurementsToAuthorizedReaders() throws Exception {
+        String body = "{\"question\":\"체온 기록을 각각 보여줘\"}";
+        assertStatus(401, ask(null, body));
+        assertStatus(403, ask(outsiderId, body));
+        assertStatus(404, ask(readerId, body));
+        jdbc.update("INSERT INTO cry_records (baby_id, occurred_at) VALUES (?, ?)",
+                babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0));
+        assertDetailAnswer("체온 기록을 각각 보여줘", "오늘 체온 기록이 없습니다.");
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        assertStatus(403, ask(readerId, body));
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+        assertStatus(403, ask(readerId, body));
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void combinesOnlyRequestedDetailsInOrderWithoutRepeatingTopics() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO temperature_records(baby_id, measured_at, temperature_celsius) VALUES (?, ?, 36.6)",
+                babyId, today.atTime(12, 15));
+        jdbc.update("INSERT INTO cry_records(baby_id, occurred_at, cry_type) VALUES (?, ?, 'SLEEPINESS')",
+                babyId, today.atTime(10, 5));
+        assertDetailAnswer("울음, 체온, 수면, 울음 기록을 각각 보여줘", """
+                오늘 울음 기록 1건
+                1. 10:05 · 졸림
+                오늘 체온 기록 1건
+                1. 12:15 · 36.6°C
+                오늘 수면 기록이 없습니다.""");
+    }
+
+    private void assertDetailAnswer(String question, String expected) throws Exception {
+        var response = ask(readerId, mapper.writeValueAsString(Map.of("question", question)));
+        assertStatus(200, response);
+        assertEquals(expected, mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
     private HttpResponse<String> ask(Long userId, String body) throws Exception {
         return request("POST", briefingUrl() + "/questions", userId, body);
     }

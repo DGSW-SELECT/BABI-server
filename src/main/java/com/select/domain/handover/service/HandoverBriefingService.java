@@ -124,6 +124,15 @@ public class HandoverBriefingService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
         rateLimiter.checkQuestion(babyId, userId);
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
+        if (topics.stream().allMatch(Focus::isCareDetail)) {
+            var details = dailyCareRecordProvider.findDetails(babyId, recordDate, topics);
+            if (details.isEmpty() && !dailyCareRecordProvider.findToday(babyId, recordDate).hasRecords()) {
+                throw new NoDailyCareRecordException();
+            }
+            String detailAnswer = HandoverCareDetailAnswer.format(topics, details, recordDate);
+            requireQuestionAccess(userId, babyId);
+            return new HandoverQuestionResponse(recordDate, detailAnswer);
+        }
         boolean overview = topics.contains(Focus.OVERVIEW);
         List<Focus> metrics = topics.stream().filter(topic -> topic != Focus.OVERVIEW).toList();
         HandoverQuestionRecords records = metrics.contains(Focus.FEEDING_DETAILS)
