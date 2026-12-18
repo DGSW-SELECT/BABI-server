@@ -1,5 +1,9 @@
 package com.select.domain.handover.repository;
 
+import com.select.domain.handover.dto.HandoverCareDetails.Cry;
+import com.select.domain.handover.dto.HandoverCareDetails.Sleep;
+import com.select.domain.handover.dto.HandoverCareDetails.Temperature;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Feeding;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -7,6 +11,7 @@ import org.springframework.stereotype.Repository;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Repository
 public class HandoverStatisticsRepository {
@@ -15,6 +20,40 @@ public class HandoverStatisticsRepository {
 
     public HandoverStatisticsRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    public List<Temperature> findTemperatures(Long babyId, LocalDate date) {
+        return jdbc.query("""
+                SELECT measured_at, temperature_celsius
+                FROM temperature_records
+                WHERE baby_id = ? AND measured_at >= ? AND measured_at < ?
+                ORDER BY measured_at, id
+                """, (rs, row) -> new Temperature(rs.getObject("measured_at", LocalDateTime.class).toLocalTime(),
+                        rs.getBigDecimal("temperature_celsius")),
+                babyId, date.atStartOfDay(), date.plusDays(1).atStartOfDay());
+    }
+
+    public List<Cry> findCries(Long babyId, LocalDate date) {
+        return jdbc.query("""
+                SELECT occurred_at, cry_type
+                FROM cry_records
+                WHERE baby_id = ? AND occurred_at >= ? AND occurred_at < ?
+                ORDER BY occurred_at, id
+                """, (rs, row) -> new Cry(rs.getObject("occurred_at", LocalDateTime.class).toLocalTime(),
+                        rs.getString("cry_type")),
+                babyId, date.atStartOfDay(), date.plusDays(1).atStartOfDay());
+    }
+
+    public List<Sleep> findSleeps(Long babyId, LocalDate date) {
+        return jdbc.query("""
+                SELECT sleep_start_at, sleep_end_at
+                FROM sleep_records
+                WHERE baby_id = ? AND sleep_start_at < ?
+                  AND (sleep_end_at IS NULL OR sleep_end_at > ?)
+                ORDER BY sleep_start_at, id
+                """, (rs, row) -> new Sleep(rs.getObject("sleep_start_at", LocalDateTime.class),
+                        rs.getObject("sleep_end_at", LocalDateTime.class)),
+                babyId, date.plusDays(1).atStartOfDay(), date.atStartOfDay());
     }
 
     public DailyReportFacts findDailyFacts(Long babyId, LocalDate date) {
@@ -44,6 +83,17 @@ public class HandoverStatisticsRepository {
                         rs.getObject("min_celsius", Double.class), rs.getObject("max_celsius", Double.class),
                         rs.getLong("diapers"), rs.getLong("cries")),
                 babyId, start, end, babyId, start, end, babyId, start, end);
+    }
+
+    public List<Feeding> findFeedings(Long babyId, LocalDate date) {
+        return jdbc.query("""
+                SELECT occurred_at, feeding_type, amount_ml
+                FROM feeding_records
+                WHERE baby_id = ? AND occurred_at >= ? AND occurred_at < ?
+                ORDER BY occurred_at, id
+                """, (rs, row) -> new Feeding(rs.getObject("occurred_at", LocalDateTime.class).toLocalTime(),
+                rs.getString("feeding_type"), rs.getObject("amount_ml", Integer.class)),
+                babyId, date.atStartOfDay(), date.plusDays(1).atStartOfDay());
     }
 
     private SleepTotals findSleep(Long babyId, LocalDateTime start, LocalDateTime end) {
