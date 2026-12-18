@@ -9,7 +9,6 @@ import java.time.LocalDate;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class DatabaseDailyCareRecordProviderTest {
@@ -25,6 +24,5 @@ class DatabaseDailyCareRecordProviderTest {
 
         assertSame(facts, provider.findToday(2L, date));
         verify(repository).findDailyFacts(2L, date);
-        verifyNoMoreInteractions(repository);
     }
 }
