@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -61,6 +62,7 @@ class HandoverBriefingIntegrationTest {
 
     private static final String FEEDING_QUESTION = "{\"question\":\"오늘 수유량은 얼마야?\"}";
     private static final String FEEDING_COUNT_QUESTION = "{\"question\":\"오늘 총 몇 번 수유했어?\"}";
+    private static final String FEEDING_DETAILS_QUESTION = "{\"question\":\"수유기록을 각각 보여줘\"}";
     private static final String OVERVIEW_QUESTION = "{\"question\":\"하루 기록을 정리해 주세요\"}";
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
 
@@ -367,6 +369,90 @@ class HandoverBriefingIntegrationTest {
     }
 
     @Test
+    void listsEachFeedingInTimeOrderForOnlyTheSelectedBabyAndDay() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeeding(babyId, today.atTime(23, 59, 59), 90);
+        insertFeedingsAcrossBabiesAndDates(today);
+        jdbc.update("""
+                INSERT INTO feeding_records (baby_id, feeding_type, amount_ml, occurred_at, note)
+                VALUES (?, 'BREAST_MILK', NULL, ?, '비공개 메모')
+                """, babyId, today.atTime(9, 5));
+
+        var response = ask(readerId, FEEDING_DETAILS_QUESTION);
+
+        assertStatus(200, response);
+        var data = mapper.readTree(response.body()).path("data");
+        assertEquals(today.toString(), data.path("recordDate").asString());
+        assertEquals("""
+                오늘 수유 기록 3건
+                1. 00:00 · 분유 · 120mL
+                2. 09:05 · 모유 · 수유량 미기록
+                3. 23:59 · 분유 · 90mL""", data.path("answer").asString());
+        verifyNoInteractions(generator);
+        assertTrue(briefings.findTopByBabyIdOrderByGeneratedAtDescIdDesc(babyId).isEmpty());
+    }
+
+    @Test
+    void keepsTiedAndIdenticalFeedingsAndDistinguishesZeroFromMissing() throws Exception {
+        LocalDateTime time = LocalDate.now(SEOUL_ZONE).atTime(14, 20);
+        jdbc.update("""
+                INSERT INTO feeding_records (baby_id, feeding_type, amount_ml, occurred_at) VALUES
+                (?, 'BABY_FOOD', 0, ?), (?, NULL, NULL, ?), (?, 'OTHER', 55, ?), (?, 'OTHER', 55, ?)
+                """, babyId, time, babyId, time, babyId, time, babyId, time);
+
+        var response = ask(ownerId, FEEDING_DETAILS_QUESTION);
+
+        assertStatus(200, response);
+        assertEquals("""
+                오늘 수유 기록 4건
+                1. 14:20 · 이유식 · 0mL
+                2. 14:20 · 종류 미기록 · 수유량 미기록
+                3. 14:20 · 기타 · 55mL
+                4. 14:20 · 기타 · 55mL""", mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void returnsDetailsAlongsideRequestedStatisticsWithoutCallingAi() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(9, 30), 110);
+        var response = ask(readerId, "{\"question\":\"수유 기록 한 건씩 보여주고 수면 시간도 알려줘\"}");
+        assertStatus(200, response);
+        assertEquals("""
+                오늘 수유 기록 1건
+                1. 09:30 · 분유 · 110mL
+                오늘 수면 기록이 없습니다.""", mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void keepsNoRecordsAndNoFeedingAnswersDistinct() throws Exception {
+        var emptyDay = ask(ownerId, FEEDING_DETAILS_QUESTION);
+        assertStatus(404, emptyDay);
+        assertEquals("NO_DAILY_CARE_RECORD", mapper.readTree(emptyDay.body()).path("error").path("code").asString());
+
+        insertDiaper(LocalDate.now(SEOUL_ZONE).atTime(7, 0));
+        var noFeedings = ask(ownerId, FEEDING_DETAILS_QUESTION);
+        assertStatus(200, noFeedings);
+        assertEquals("오늘 수유 기록이 없습니다.",
+                mapper.readTree(noFeedings.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void rejectsFeedingDetailsWithoutBothReadPermissions() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0), 120);
+        assertStatus(401, ask(null, FEEDING_DETAILS_QUESTION));
+        assertStatus(403, ask(outsiderId, FEEDING_DETAILS_QUESTION));
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        assertStatus(403, ask(readerId, FEEDING_DETAILS_QUESTION));
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+        assertStatus(403, ask(readerId, FEEDING_DETAILS_QUESTION));
+        verifyNoInteractions(generator);
+    }
+
+    @Test
     void viewerCanAskAboutOnlyThisBabysTodayRecordsWithoutAnExistingBriefing() throws Exception {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
         insertFeedingsAcrossBabiesAndDates(today);
@@ -447,6 +533,8 @@ class HandoverBriefingIntegrationTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             전체로 알려줘 | 오늘 수유 기록이 있습니다.
+            수유 기록을 각각 보여주고 하루 기록을 정리해 주세요 | 1. 00:00 · 분유 · 120mL
+            오늘 전체 요약과 체온 내역을 한 건씩 알려줘 | 오늘 체온 기록이 없습니다.
             오늘 요약해 줘 | 오늘 수유 기록이 있습니다.
             하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
             오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.
@@ -614,6 +702,161 @@ class HandoverBriefingIntegrationTest {
         assertTrue(schemaReference.startsWith("#/components/schemas/"));
         var schema = document.at(schemaReference.substring(1));
         assertEquals("string", schema.path("properties").path("question").path("type").asString());
+    }
+
+    @Test
+    void listsTemperaturesInTimeOrderForOnlyTheSelectedBabyAndSeoulDay() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDateTime start = today.atStartOfDay();
+        Long otherBabyId = babies.createBaby(
+                new BabyCreateRequest("다른 아기", today.minusMonths(6)), outsiderId).babyId();
+        jdbc.update("""
+                INSERT INTO temperature_records (baby_id, measured_at, temperature_celsius, note) VALUES
+                (?, ?, 36.7, NULL), (?, ?, 36.5, NULL), (?, ?, 37.0, '비공개 메모'),
+                (?, ?, 38.1, NULL), (?, ?, 38.2, NULL), (?, ?, 38.3, NULL)
+                """, babyId, today.atTime(23, 59, 59), babyId, start, babyId, today.atTime(9, 5),
+                babyId, start.minusSeconds(1), babyId, start.plusDays(1), otherBabyId, start);
+
+        assertDetailAnswer("체온 기록을 각각 보여줘", """
+                오늘 체온 기록 3건
+                1. 00:00 · 36.5°C
+                2. 09:05 · 37.0°C
+                3. 23:59 · 36.7°C""");
+    }
+
+    @Test
+    void clipsOvernightSleepToTodayAndLeavesOngoingSleepOpen() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDateTime start = today.atStartOfDay();
+        jdbc.update("""
+                INSERT INTO sleep_records (baby_id, sleep_start_at, sleep_end_at) VALUES
+                (?, ?, NULL), (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, NULL)
+                """, babyId, today.atTime(12, 0), babyId, today.atTime(8, 5), today.atTime(9, 35),
+                babyId, start.minusMinutes(30), start.plusMinutes(20),
+                babyId, start.minusHours(2), start, babyId, start.plusDays(1));
+
+        assertDetailAnswer("수면 기록을 각각 보여줘", """
+                오늘 수면 기록 3건
+                1. 00:00~00:20 · 20분 (오늘 구간)
+                2. 08:05~09:35 · 1시간 30분
+                3. 12:00~ · 진행 중""");
+    }
+
+    @Test
+    void preservesTiedCryRecordsWithoutExposingRawLabelsAudioOrNotes() throws Exception {
+        LocalDateTime time = LocalDate.now(SEOUL_ZONE).atTime(10, 0);
+        jdbc.update("""
+                INSERT INTO cry_records (baby_id, occurred_at, cry_type, audio_url, note) VALUES
+                (?, ?, 'HUNGER', 'https://example.invalid/private', '비공개 메모'),
+                (?, ?, '임의 입력값', NULL, NULL), (?, ?, 'PAIN', NULL, NULL)
+                """, babyId, time, babyId, time, babyId, time.minusDays(1));
+
+        assertDetailAnswer("울음 기록을 하나씩 보여줘", """
+                오늘 울음 기록 2건
+                1. 10:00 · 배고픔
+                2. 10:00 · 유형 미기록""");
+    }
+
+    @Test
+    void protectsIndividualRecordsAndReportsMissingMeasurementsToAuthorizedReaders() throws Exception {
+        String body = "{\"question\":\"체온 기록을 각각 보여줘\"}";
+        assertStatus(401, ask(null, body));
+        assertStatus(403, ask(outsiderId, body));
+        assertStatus(404, ask(readerId, body));
+        jdbc.update("INSERT INTO cry_records (baby_id, occurred_at) VALUES (?, ?)",
+                babyId, LocalDate.now(SEOUL_ZONE).atTime(8, 0));
+        assertDetailAnswer("체온 기록을 각각 보여줘", "오늘 체온 기록이 없습니다.");
+        jdbc.update("INSERT INTO baby_permissions(baby_id,baby_member_id,permission) VALUES (?,?,?)",
+                babyId, readerMemberId, BabyPermission.FEATURES_MANAGED);
+        assertStatus(403, ask(readerId, body));
+        jdbc.update("UPDATE baby_permissions SET permission='HANDOVER_READ' WHERE baby_member_id=? AND permission='CARE_READ'",
+                readerMemberId);
+        assertStatus(403, ask(readerId, body));
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void combinesOnlyRequestedDetailsInOrderWithoutRepeatingTopics() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO temperature_records(baby_id, measured_at, temperature_celsius) VALUES (?, ?, 36.6)",
+                babyId, today.atTime(12, 15));
+        jdbc.update("INSERT INTO cry_records(baby_id, occurred_at, cry_type) VALUES (?, ?, 'SLEEPINESS')",
+                babyId, today.atTime(10, 5));
+        assertDetailAnswer("울음, 체온, 수면, 울음 기록을 각각 보여줘", """
+                오늘 울음 기록 1건
+                1. 10:05 · 졸림
+                오늘 체온 기록 1건
+                1. 12:15 · 36.6°C
+                오늘 수면 기록이 없습니다.""");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "체온 기록을 각각 보여주고 수면 시간도 알려줘",
+            "체온 기록을 한 건씩 보여주고 수면 시간도 알려줘",
+            "체온 측정 내역을 하나씩 알려주고 수면 시간도 알려줘"
+    })
+    void keepsTemperatureDetailsAlongsideSleepTotal(String question) throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO temperature_records(baby_id, measured_at, temperature_celsius) VALUES (?, ?, 36.6)",
+                babyId, today.atTime(12, 15));
+        jdbc.update("INSERT INTO sleep_records(baby_id, sleep_start_at, sleep_end_at) VALUES (?, ?, ?)",
+                babyId, today.atTime(10, 0), today.atTime(11, 15));
+        assertDetailAnswer(question, """
+                오늘 체온 기록 1건
+                1. 12:15 · 36.6°C
+                오늘 완료된 수면 1회의 합계는 1시간 15분입니다.""");
+    }
+
+    @Test
+    void keepsBothRequestedListsAndDoesNotExpandUnrequestedTotals() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeeding(babyId, today.atTime(9, 0), 120);
+        jdbc.update("INSERT INTO temperature_records(baby_id, measured_at, temperature_celsius) VALUES (?, ?, 36.6)",
+                babyId, today.atTime(12, 15));
+        assertDetailAnswer("수유 기록을 각각 보여주고 체온 기록을 각각 보여줘", """
+                오늘 수유 기록 1건
+                1. 09:00 · 분유 · 120mL
+                오늘 체온 기록 1건
+                1. 12:15 · 36.6°C""");
+    }
+
+    @Test
+    void keepsSummaryInSecondClauseWhenFirstAsksForDetails() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO cry_records(baby_id, occurred_at, cry_type) VALUES (?, ?, 'SLEEPINESS')",
+                babyId, today.atTime(8, 15));
+        jdbc.update("INSERT INTO sleep_records(baby_id, sleep_start_at, sleep_end_at) VALUES (?, ?, ?)",
+                babyId, today.atTime(10, 0), today.atTime(10, 15));
+        assertDetailAnswer("울음 기록을 하나씩 알려주고 수면 기록 요약해줘", """
+                오늘 울음 기록 1건
+                1. 08:15 · 졸림
+                오늘 완료된 수면 1회의 합계는 15분입니다.""");
+    }
+
+    @Test
+    void includesZeroDurationSleepStartingExactlyTodayButNotYesterdayEndingToday() throws Exception {
+        LocalDateTime start = LocalDate.now(SEOUL_ZONE).atStartOfDay();
+        jdbc.update("INSERT INTO sleep_records(baby_id, sleep_start_at, sleep_end_at) VALUES (?, ?, ?), (?, ?, ?)",
+                babyId, start.minusMinutes(5), start, babyId, start, start);
+        assertDetailAnswer("수면 기록을 각각 알려줘", "오늘 수면 기록 1건\n1. 00:00~00:00 · 0분");
+    }
+
+    @Test
+    void rejectsMixedRequestIfAnyPartIsUnsupported() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(10, 0), 90);
+        var response = ask(readerId, "{\"question\":\"수유 기록을 각각 보여주고 어제 체온 기록도 한 건씩 보여줘\"}");
+        assertStatus(400, response);
+        assertEquals("HANDOVER_QUESTION_UNSUPPORTED",
+                mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
+    }
+
+    private void assertDetailAnswer(String question, String expected) throws Exception {
+        var response = ask(readerId, mapper.writeValueAsString(Map.of("question", question)));
+        assertStatus(200, response);
+        assertEquals(expected, mapper.readTree(response.body()).path("data").path("answer").asString());
+        verifyNoInteractions(generator);
     }
 
     private HttpResponse<String> ask(Long userId, String body) throws Exception {

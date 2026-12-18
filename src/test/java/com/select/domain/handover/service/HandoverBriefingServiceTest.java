@@ -3,12 +3,14 @@ package com.select.domain.handover.service;
 import com.select.domain.baby.entity.Baby;
 import com.select.domain.baby.repository.BabyAccessRepository;
 import com.select.domain.baby.repository.BabyRepository;
+import com.select.domain.handover.dto.HandoverQuestionRecords;
 import com.select.domain.handover.dto.response.HandoverBriefingResponse;
 import com.select.domain.handover.entity.HandoverBriefing;
 import com.select.domain.handover.exception.HandoverBriefingGenerationException;
 import com.select.domain.handover.exception.HandoverBriefingNotFoundException;
 import com.select.domain.handover.exception.NoDailyCareRecordException;
 import com.select.domain.handover.repository.HandoverBriefingRepository;
+import com.select.domain.handover.service.HandoverQuestionFocus.Focus;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,7 @@ import org.springframework.transaction.TransactionStatus;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -142,6 +145,21 @@ class HandoverBriefingServiceTest {
         assertThrows(AccessDeniedException.class,
                 () -> service.answerQuestion(1L, 2L, "오늘 총 몇 번 수유했어?"));
 
+        verifyNoInteractions(generator);
+    }
+
+    @Test
+    void rechecksPermissionAfterLoadingDetailsAndTotals() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        when(access.findMemberId(1L, 2L, "HANDOVER_READ", false, "CARE_READ"))
+                .thenReturn(Optional.of(10L), Optional.empty());
+        var topics = List.of(Focus.TEMP_DETAILS, Focus.SLEEP_DURATION);
+        when(records.findWithDetails(2L, today, topics)).thenReturn(HandoverQuestionRecords.summary(facts(today)));
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.answerQuestion(1L, 2L, "체온 내역 한 건씩 보여주고 수면 시간 알려줘"));
+
+        verify(records).findWithDetails(2L, today, topics);
         verifyNoInteractions(generator);
     }
 

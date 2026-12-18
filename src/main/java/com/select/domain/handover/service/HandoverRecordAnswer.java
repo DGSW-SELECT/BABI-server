@@ -1,5 +1,6 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.handover.dto.HandoverQuestionRecords;
 import com.select.domain.handover.service.HandoverQuestionFocus.Focus;
 import com.select.domain.report.dto.response.DailyReportFacts;
 
@@ -13,12 +14,15 @@ final class HandoverRecordAnswer {
     private HandoverRecordAnswer() {
     }
 
-    static String format(List<Focus> topics, DailyReportFacts facts) {
+    static String format(List<Focus> topics, HandoverQuestionRecords records) {
+        DailyReportFacts facts = records.facts();
         // 수면 시간과 진행 여부를 함께 물어도 같은 안내는 한 번만 보여 준다.
         Set<String> sentences = new LinkedHashSet<>();
         for (Focus topic : topics) {
             switch (topic) {
                 case FEEDING_COUNT -> sentences.add(count("수유", facts.feedingCount()));
+                case FEEDING_DETAILS, TEMP_DETAILS, SLEEP_DETAILS, CRY_DETAILS ->
+                        sentences.add(HandoverCareDetailAnswer.format(topic, records));
                 case FEEDING_MEASURED, FEEDING_TOTAL, FEEDING -> sentences.add(feeding(topic, facts));
                 case SLEEP_COUNT, SLEEP_ONGOING, SLEEP_DURATION, SLEEPING -> addSleep(sentences, topic, facts);
                 case TEMP_AVERAGE, TEMP_MAX, TEMP_MIN, TEMP_COUNT, TEMPERATURE -> sentences.add(temperature(topic, facts));
@@ -27,7 +31,7 @@ final class HandoverRecordAnswer {
                 case OVERVIEW -> throw new IllegalArgumentException("전체 요약은 브리핑 생성기에서 처리합니다.");
             }
         }
-        return String.join(" ", sentences);
+        return String.join(topics.stream().anyMatch(Focus::isDetail) ? "\n" : " ", sentences);
     }
 
     private static String count(String subject, long count) {
