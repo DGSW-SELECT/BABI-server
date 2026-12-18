@@ -27,16 +27,14 @@ public final class HandoverQuestionFocus {
             + "|[량양] *(?:과|이랑|하고|및) *횟수)");
     private static final Pattern PARTICLE = Pattern.compile("[은는을를이가도]$");
     private static final Pattern RECORD_SUFFIX = Pattern.compile("(?:기록|내역|요약)$");
+    private static final Pattern REQUEST_JOIN = Pattern.compile("(?:알려|보여|말해) *주고 *,?");
     private static final Pattern JOIN = Pattern.compile("(?:[,?!] *)?(?:그리고|및|또한)|이랑|[과와랑,·ᆞ/+&]|하고(?! *있)"
             + "|[?!]+(?= *[가-힣])"
-            + "|(?:(?:알려|보여|말해) *주고|이고|(?<=먹|먹었|먹였|잤|울었|했|쟀|마셨|얼마)고|(?<=자)고(?! *있)) *,?");
+            + "|(?:이고|(?<=먹|먹었|먹였|잤|울었|했|쟀|마셨|얼마)고|(?<=자)고(?! *있)) *,?");
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern PUNCTUATION = Pattern.compile("[?!.~]+$");
-    private static final Pattern CARE_DETAIL_REQUEST = Pattern.compile(
-            "(체온|온도|수면|잠|울음(?:소리)?|기록|내역)(?: *들)?(?: *[을를은는도])? *"
-                    + "(?:각각|하나 *씩|하나 *하나|한 *(?:건|개|번) *씩|한 *건 *한 *건"
-                    + "|건 *별로|개별로|회차별로|시간 *순으로|따로(?: *따로)?|별로)"
-                    + "|각각 *의? *(?=체온|온도|수면|잠|울음)");
+    private static final Pattern BARE_CARE_TOPIC = Pattern.compile(
+            "(?:체온|온도|수면|잠|울음(?:소리)?)(?:기록|내역)?");
 
     private static final String ALL = "(?:전체(?:적으로|로|다)?|전부다?|모두다?|다|싹다|전반적으로)";
     private static final Pattern QUALIFIER = Pattern.compile("(?:에대해(?:서)?|한번에|한눈에|한꺼번에|둘다|같이|함께|각각"
@@ -57,6 +55,9 @@ public final class HandoverQuestionFocus {
     private static final String FEEDING_RECORDS = "(?:수유(?:한)?(?:기록|내역)(?:들)?|수유[량양])(?:을|를|은|는|도)?";
     private static final String PER_RECORD = "(?:각각|하나씩|하나하나|한(?:건|개|번)씩|한건한건"
             + "|건별로|개별로|회차별로|시간순으로|따로(?:따로)?)";
+    private static final Pattern CARE_DETAIL_REQUEST = Pattern.compile(
+            "(체온|온도|수면|잠|울음(?:소리)?|기록|내역)들?[을를은는도]?(?:" + PER_RECORD + "|별로)"
+                    + "|각각의?(?=체온|온도|수면|잠|울음)");
 
     enum Focus {
         OVERVIEW("오늘 기록의 항목별 요약", ALL + "|(?:거|꺼|것|기록|내용)" + ALL
@@ -109,8 +110,8 @@ public final class HandoverQuestionFocus {
             this.wording = Pattern.compile(wording);
         }
 
-        boolean isCareDetail() {
-            return DETAIL_TOPICS.containsValue(this);
+        boolean isDetail() {
+            return this == FEEDING_DETAILS || DETAIL_TOPICS.containsValue(this);
         }
     }
 
@@ -136,37 +137,81 @@ public final class HandoverQuestionFocus {
         }
         String text = Normalizer.normalize(question, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         text = SPACES.matcher(text).replaceAll(" ");
-        Matcher detail = CARE_DETAIL_REQUEST.matcher(text);
-        if (detail.find()) {
-            // 기존 분류기로 요청 전체를 확인해야 날짜나 개인정보 조건을 무시하지 않는다.
-            var requested = parseTopics(detail.replaceAll("$1"));
-            if (requested.isPresent() && requested.get().stream().allMatch(Focus.DETAIL_TOPICS::containsKey)) {
-                return Optional.of(requested.get().stream().map(Focus.DETAIL_TOPICS::get).toList());
-            }
-        }
-        return parseTopics(text);
-    }
-
-    private static Optional<List<Focus>> parseTopics(String text) {
         // '수유 횟수와 양'은 둘을 모두 보여 주는 일반 수유 답변으로 처리한다.
         text = FEEDING_PAIR.matcher(text).replaceAll("수유");
         Set<Focus> topics = new LinkedHashSet<>();
-        for (String clause : JOIN.split(text, -1)) {
-            boolean hasOtherTopic = !topics.isEmpty() && !topics.contains(Focus.FEEDING_DETAILS);
-            String subject = subjectOf(clause, hasOtherTopic);
-            Optional<Focus> single = classify(subject);
-            if (single.isPresent()) {
-                topics.add(single.get());
-            } else if (!addRecordList(subject, topics)) {
+        for (String request : REQUEST_JOIN.split(text, -1)) {
+            if (!addRequest(request, topics)) {
                 return Optional.empty();
             }
         }
         return Optional.of(List.copyOf(topics));
     }
 
+    private static boolean addRequest(String request, Set<Focus> topics) {
+        String[] clauses = JOIN.split(request, -1);
+        for (int index = 0; index < clauses.length; index++) {
+            String clause = clauses[index];
+            // '체온, 수면 기록을 각각'은 한 목록이다. '체온을 보여주고 수면 시간도'는 별개 요청이다.
+            int last = index;
+            while (last + 1 < clauses.length && BARE_CARE_TOPIC.matcher(careSubject(clauses[last])).matches()) {
+                last++;
+            }
+            if (addCareDetails(clauses, index, last, topics)) {
+                index = last;
+                continue;
+            }
+            boolean hasOtherTopic = index > 0 && !topics.contains(Focus.FEEDING_DETAILS);
+            String subject = subjectOf(clause, hasOtherTopic);
+            Optional<Focus> single = classify(subject);
+            if (single.isPresent()) {
+                topics.add(single.get());
+            } else if (!addRecordList(subject, topics)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String compact(String clause) {
+        return CONTEXT.matcher(clause.strip()).replaceAll("").replace(" ", "");
+    }
+
+    private static String careSubject(String clause) {
+        return withoutDayPrefix(clause, compact(clause))
+                .replace("체온측정기록", "체온기록").replace("체온측정내역", "체온내역");
+    }
+
+    private static boolean addCareDetails(String[] clauses, int first, int last, Set<Focus> topics) {
+        String text = careSubject(clauses[last]);
+        Matcher detail = CARE_DETAIL_REQUEST.matcher(text);
+        if (!detail.find()) {
+            return false;
+        }
+        // ‘수유와 수면 각각’은 두 요약 요청이다. ‘수면 기록을 각각’은 명시적인 목록 요청이다.
+        if (first > 0 && detail.group().endsWith("각각") && !text.contains("기록") && !text.contains("내역")) {
+            return false;
+        }
+        String subject = subjectOf(detail.replaceAll("$1"), false);
+        Set<Focus> requested = new LinkedHashSet<>();
+        for (int i = first; i < last; i++) {
+            if (!addRecord(careSubject(clauses[i]), requested)) {
+                return false;
+            }
+        }
+        if (!addRecord(subject, requested) && !addRecordList(subject, requested)) {
+            return false;
+        }
+        if (!requested.stream().allMatch(Focus.DETAIL_TOPICS::containsKey)) {
+            return false;
+        }
+        requested.forEach(topic -> topics.add(Focus.DETAIL_TOPICS.get(topic)));
+        return true;
+    }
+
     private static String subjectOf(String clause, boolean hasOtherTopic) {
         String subject = PUNCTUATION.matcher(clause.strip()).replaceFirst("");
-        subject = CONTEXT.matcher(subject).replaceAll("").replace(" ", "");
+        subject = compact(subject);
         Matcher request = REQUEST.matcher(subject);
         if (request.find()) {
             if (request.start() == 0 && (subject.contains("요약") || subject.contains("정리"))) {

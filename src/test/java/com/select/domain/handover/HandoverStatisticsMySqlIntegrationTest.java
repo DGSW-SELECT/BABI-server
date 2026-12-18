@@ -90,4 +90,28 @@ class HandoverStatisticsMySqlIntegrationTest {
         assertEquals("00:00", cries.getFirst().time().toString());
         assertEquals("SLEEPINESS", cries.getFirst().type());
     }
+
+    @Test
+    void midnightSleepMatchesTheDayUsedForCareRecords() {
+        Long userId = users.saveAndFlush(new User(
+                UUID.randomUUID() + "@example.invalid", "test-only-hash", "보호자")).getId();
+        Long babyId = babies.saveAndFlush(Baby.builder().name("테스트 아기")
+                .birthDate(LocalDate.of(2026, 1, 1)).createdByUserId(userId).build()).getId();
+        LocalDate date = LocalDate.of(2026, 12, 14);
+        jdbc.update("""
+                INSERT INTO sleep_records (baby_id, sleep_start_at, sleep_end_at) VALUES
+                (?, '2026-12-13 23:45:00', '2026-12-14 00:00:00'),
+                (?, '2026-12-14 00:00:00', '2026-12-14 00:00:00'),
+                (?, '2026-12-15 00:00:00', NULL)
+                """, babyId, babyId, babyId);
+
+        var sleeps = statistics.findSleeps(babyId, date);
+        assertEquals(1, sleeps.size());
+        assertEquals(date.atStartOfDay(), sleeps.getFirst().start());
+        assertEquals(date.atStartOfDay(), sleeps.getFirst().end());
+        var facts = statistics.findDailyFacts(babyId, date);
+        assertEquals(1, facts.completedSleepCount());
+        assertEquals(0, facts.completedSleepMinutes());
+        assertEquals(0, facts.ongoingSleepCount());
+    }
 }

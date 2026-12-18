@@ -7,7 +7,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.LocalDate;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -96,6 +95,6 @@ class HandoverRecordAnswerTest {
 
     private String answer(String question, DailyReportFacts facts) {
         return HandoverRecordAnswer.format(HandoverQuestionFocus.topicsFrom(question).orElseThrow(),
-                new HandoverQuestionRecords(facts, List.of()));
+                HandoverQuestionRecords.summary(facts));
     }
 }

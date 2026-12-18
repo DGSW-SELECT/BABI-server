@@ -1,9 +1,9 @@
 package com.select.domain.handover.repository;
 
-import com.select.domain.handover.dto.HandoverCareDetails.Cry;
-import com.select.domain.handover.dto.HandoverCareDetails.Sleep;
-import com.select.domain.handover.dto.HandoverCareDetails.Temperature;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Cry;
 import com.select.domain.handover.dto.HandoverQuestionRecords.Feeding;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Sleep;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Temperature;
 import com.select.domain.report.dto.response.DailyReportFacts;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -49,11 +49,11 @@ public class HandoverStatisticsRepository {
                 SELECT sleep_start_at, sleep_end_at
                 FROM sleep_records
                 WHERE baby_id = ? AND sleep_start_at < ?
-                  AND (sleep_end_at IS NULL OR sleep_end_at > ?)
+                  AND (sleep_start_at >= ? OR sleep_end_at IS NULL OR sleep_end_at > ?)
                 ORDER BY sleep_start_at, id
                 """, (rs, row) -> new Sleep(rs.getObject("sleep_start_at", LocalDateTime.class),
                         rs.getObject("sleep_end_at", LocalDateTime.class)),
-                babyId, date.plusDays(1).atStartOfDay(), date.atStartOfDay());
+                babyId, date.plusDays(1).atStartOfDay(), date.atStartOfDay(), date.atStartOfDay());
     }
 
     public DailyReportFacts findDailyFacts(Long babyId, LocalDate date) {
@@ -101,7 +101,7 @@ public class HandoverStatisticsRepository {
                 SELECT sleep_start_at, sleep_end_at
                 FROM sleep_records
                 WHERE baby_id = ? AND sleep_start_at < ?
-                  AND (sleep_end_at IS NULL OR sleep_end_at > ?)
+                  AND (sleep_start_at >= ? OR sleep_end_at IS NULL OR sleep_end_at > ?)
                 """, rs -> {
             long completed = 0;
             long ongoing = 0;
@@ -119,7 +119,7 @@ public class HandoverStatisticsRepository {
                 minutes += Math.max(0, duration.toMinutes());
             }
             return new SleepTotals(completed, ongoing, minutes);
-        }, babyId, end, start);
+        }, babyId, end, start, start);
     }
 
     private record FeedingTotals(long feedingCount, long measuredFeedingCount, long totalFeedingMl) {

@@ -1,8 +1,9 @@
 package com.select.domain.handover.service;
 
-import com.select.domain.handover.dto.HandoverCareDetails;
-import com.select.domain.handover.dto.HandoverCareDetails.Sleep;
+import com.select.domain.handover.dto.HandoverQuestionRecords;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Sleep;
 import com.select.domain.handover.service.HandoverQuestionFocus.Focus;
+import com.select.domain.report.dto.response.DailyReportFacts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -60,12 +61,13 @@ class HandoverCareDetailTest {
         var sleeps = List.of(new Sleep(day.atTime(7, 0), day.atTime(7, 0)),
                 new Sleep(day.atTime(9, 0), day.atTime(9, 0, 35)),
                 new Sleep(day.atTime(23, 45), day.plusDays(1).atTime(1, 0)));
-        var details = new HandoverCareDetails(List.of(), sleeps, List.of());
+        var facts = new DailyReportFacts(day, 0, 0, 0, 3, 0, 15, 0, null, null, null, 0, 0);
+        var details = new HandoverQuestionRecords(facts, List.of(), List.of(), sleeps, List.of());
         assertEquals("""
                 오늘 수면 기록 3건
                 1. 07:00~07:00 · 0분
                 2. 09:00~09:00 · 1분 미만
                 3. 23:45~24:00 · 15분 (오늘 구간)""",
-                HandoverCareDetailAnswer.format(List.of(Focus.SLEEP_DETAILS), details, day));
+                HandoverCareDetailAnswer.format(Focus.SLEEP_DETAILS, details));
     }
 }

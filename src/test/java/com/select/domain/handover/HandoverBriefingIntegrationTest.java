@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -533,6 +534,7 @@ class HandoverBriefingIntegrationTest {
     @CsvSource(delimiter = '|', textBlock = """
             전체로 알려줘 | 오늘 수유 기록이 있습니다.
             수유 기록을 각각 보여주고 하루 기록을 정리해 주세요 | 1. 00:00 · 분유 · 120mL
+            오늘 전체 요약과 체온 내역을 한 건씩 알려줘 | 오늘 체온 기록이 없습니다.
             오늘 요약해 줘 | 오늘 수유 기록이 있습니다.
             하루 기록을 정리해 주세요 | 오늘 수유 기록이 있습니다.
             오늘 총 몇 번 수유했어? 그리고 하루 기록을 정리해 주세요 | 오늘 수유 기록은 1회입니다.
@@ -786,6 +788,68 @@ class HandoverBriefingIntegrationTest {
                 오늘 체온 기록 1건
                 1. 12:15 · 36.6°C
                 오늘 수면 기록이 없습니다.""");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "체온 기록을 각각 보여주고 수면 시간도 알려줘",
+            "체온 기록을 한 건씩 보여주고 수면 시간도 알려줘",
+            "체온 측정 내역을 하나씩 알려주고 수면 시간도 알려줘"
+    })
+    void keepsTemperatureDetailsAlongsideSleepTotal(String question) throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO temperature_records(baby_id, measured_at, temperature_celsius) VALUES (?, ?, 36.6)",
+                babyId, today.atTime(12, 15));
+        jdbc.update("INSERT INTO sleep_records(baby_id, sleep_start_at, sleep_end_at) VALUES (?, ?, ?)",
+                babyId, today.atTime(10, 0), today.atTime(11, 15));
+        assertDetailAnswer(question, """
+                오늘 체온 기록 1건
+                1. 12:15 · 36.6°C
+                오늘 완료된 수면 1회의 합계는 1시간 15분입니다.""");
+    }
+
+    @Test
+    void keepsBothRequestedListsAndDoesNotExpandUnrequestedTotals() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        insertFeeding(babyId, today.atTime(9, 0), 120);
+        jdbc.update("INSERT INTO temperature_records(baby_id, measured_at, temperature_celsius) VALUES (?, ?, 36.6)",
+                babyId, today.atTime(12, 15));
+        assertDetailAnswer("수유 기록을 각각 보여주고 체온 기록을 각각 보여줘", """
+                오늘 수유 기록 1건
+                1. 09:00 · 분유 · 120mL
+                오늘 체온 기록 1건
+                1. 12:15 · 36.6°C""");
+    }
+
+    @Test
+    void keepsSummaryInSecondClauseWhenFirstAsksForDetails() throws Exception {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        jdbc.update("INSERT INTO cry_records(baby_id, occurred_at, cry_type) VALUES (?, ?, 'SLEEPINESS')",
+                babyId, today.atTime(8, 15));
+        jdbc.update("INSERT INTO sleep_records(baby_id, sleep_start_at, sleep_end_at) VALUES (?, ?, ?)",
+                babyId, today.atTime(10, 0), today.atTime(10, 15));
+        assertDetailAnswer("울음 기록을 하나씩 알려주고 수면 기록 요약해줘", """
+                오늘 울음 기록 1건
+                1. 08:15 · 졸림
+                오늘 완료된 수면 1회의 합계는 15분입니다.""");
+    }
+
+    @Test
+    void includesZeroDurationSleepStartingExactlyTodayButNotYesterdayEndingToday() throws Exception {
+        LocalDateTime start = LocalDate.now(SEOUL_ZONE).atStartOfDay();
+        jdbc.update("INSERT INTO sleep_records(baby_id, sleep_start_at, sleep_end_at) VALUES (?, ?, ?), (?, ?, ?)",
+                babyId, start.minusMinutes(5), start, babyId, start, start);
+        assertDetailAnswer("수면 기록을 각각 알려줘", "오늘 수면 기록 1건\n1. 00:00~00:00 · 0분");
+    }
+
+    @Test
+    void rejectsMixedRequestIfAnyPartIsUnsupported() throws Exception {
+        insertFeeding(babyId, LocalDate.now(SEOUL_ZONE).atTime(10, 0), 90);
+        var response = ask(readerId, "{\"question\":\"수유 기록을 각각 보여주고 어제 체온 기록도 한 건씩 보여줘\"}");
+        assertStatus(400, response);
+        assertEquals("HANDOVER_QUESTION_UNSUPPORTED",
+                mapper.readTree(response.body()).path("error").path("code").asString());
+        verifyNoInteractions(generator);
     }
 
     private void assertDetailAnswer(String question, String expected) throws Exception {

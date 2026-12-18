@@ -1,8 +1,9 @@
 package com.select.domain.handover.service;
 
-import com.select.domain.handover.dto.HandoverCareDetails;
-import com.select.domain.handover.dto.HandoverCareDetails.Cry;
-import com.select.domain.handover.dto.HandoverCareDetails.Sleep;
+import com.select.domain.handover.dto.HandoverQuestionRecords;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Cry;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Feeding;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Sleep;
 import com.select.domain.handover.service.HandoverQuestionFocus.Focus;
 
 import java.time.Duration;
@@ -10,7 +11,6 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
-import java.util.StringJoiner;
 import java.util.function.Function;
 
 final class HandoverCareDetailAnswer {
@@ -20,18 +20,27 @@ final class HandoverCareDetailAnswer {
     private HandoverCareDetailAnswer() {
     }
 
-    static String format(List<Focus> topics, HandoverCareDetails details, LocalDate date) {
-        StringJoiner answer = new StringJoiner("\n");
-        for (Focus topic : topics) {
-            answer.add(switch (topic) {
-                case TEMP_DETAILS -> list("체온", details.temperatures(),
-                        row -> TIME.format(row.time()) + " · " + row.celsius().toPlainString() + "°C");
-                case SLEEP_DETAILS -> list("수면", details.sleeps(), row -> sleep(row, date));
-                case CRY_DETAILS -> list("울음", details.cries(), HandoverCareDetailAnswer::cry);
-                default -> throw new IllegalArgumentException("건별 조회 항목이 아닙니다.");
-            });
-        }
-        return answer.toString();
+    static String format(Focus topic, HandoverQuestionRecords records) {
+        return switch (topic) {
+            case FEEDING_DETAILS -> list("수유", records.feedings(), HandoverCareDetailAnswer::feeding);
+            case TEMP_DETAILS -> list("체온", records.temperatures(),
+                    row -> TIME.format(row.time()) + " · " + row.celsius().toPlainString() + "°C");
+            case SLEEP_DETAILS -> list("수면", records.sleeps(), row -> sleep(row, records.facts().date()));
+            case CRY_DETAILS -> list("울음", records.cries(), HandoverCareDetailAnswer::cry);
+            default -> throw new IllegalArgumentException("건별 조회 항목이 아닙니다.");
+        };
+    }
+
+    private static String feeding(Feeding row) {
+        String type = switch (row.type()) {
+            case "FORMULA" -> "분유";
+            case "BREAST_MILK" -> "모유";
+            case "BABY_FOOD" -> "이유식";
+            case "OTHER" -> "기타";
+            case null, default -> "종류 미기록";
+        };
+        String amount = row.amountMl() == null ? "수유량 미기록" : row.amountMl() + "mL";
+        return TIME.format(row.time()) + " · " + type + " · " + amount;
     }
 
     private static <T> String list(String name, List<T> rows, Function<T, String> line) {

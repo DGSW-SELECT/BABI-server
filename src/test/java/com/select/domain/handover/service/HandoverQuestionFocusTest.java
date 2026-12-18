@@ -152,6 +152,25 @@ class HandoverQuestionFocusTest {
             오늘 수유기록을 각각 보여주고 체온도 알려줘 | FEEDING_DETAILS TEMPERATURE
             수유 기록 각각 보여주고 수면 시간도 알려줘 | FEEDING_DETAILS SLEEP_DURATION
             수유량 합계와 수유 기록을 각각 보여줘 | FEEDING_TOTAL FEEDING_DETAILS
+            체온 기록을 각각 보여주고 수면 시간도 알려줘 | TEMP_DETAILS SLEEP_DURATION
+            수면 기록을 각각 보여주고 지금 자고 있는지 알려줘 | SLEEP_DETAILS SLEEP_ONGOING
+            수유 기록을 각각 보여주고 체온 기록을 각각 보여줘 | FEEDING_DETAILS TEMP_DETAILS
+            수면 기록을 하나씩 보여주고 수유 기록 각각 알려줘 | SLEEP_DETAILS FEEDING_DETAILS
+            체온을 보여주고 수면 기록을 각각 알려줘 | TEMPERATURE SLEEP_DETAILS
+            체온 보여주고 울음 기록을 각각 알려줘 | TEMPERATURE CRY_DETAILS
+            오늘 체온, 수면, 울음 기록을 각각 알려줘 | TEMP_DETAILS SLEEP_DETAILS CRY_DETAILS
+            오늘 하루 체온과 수면 기록을 각각 보여줘 | TEMP_DETAILS SLEEP_DETAILS
+            체온 기록과 수면 기록을 각각 보여줘 | TEMP_DETAILS SLEEP_DETAILS
+            오늘 아기의 체온 측정 내역과 울음 기록을 각각 알려줘 | TEMP_DETAILS CRY_DETAILS
+            수유 기록을 각각 보여주고 수면, 체온, 울음 기록을 각각 알려줘 | FEEDING_DETAILS SLEEP_DETAILS TEMP_DETAILS CRY_DETAILS
+            체온 기록을 각각 보여주고 수 면 기록 요약해줘 | TEMP_DETAILS SLEEPING
+            오늘 하루 체온 기록을 각각 알려줘 | TEMP_DETAILS
+            울음 기록을 하나씩 알려주고 수면 기록 요약해줘 | CRY_DETAILS SLEEPING
+            평균 체온이랑 수면 기록을 한 건씩 보여줘 | TEMP_AVERAGE SLEEP_DETAILS
+            체온 기록을 하나씩 보여주고 하루 기록을 정리해 주세요 | TEMP_DETAILS OVERVIEW
+            체온 기록을 하나씩 보여주고 체온 기록을 각각 보여줘 | TEMP_DETAILS
+            체온 기록을 한 건씩 알려주고 평균 체온도 알려줘 | TEMP_DETAILS TEMP_AVERAGE
+            수면 내역 한 건씩, 울음 내역 한 건씩 | SLEEP_DETAILS CRY_DETAILS
             수유 기록 건별로, 수유 기록 각각 알려줘 | FEEDING_DETAILS
             오늘 수면 몇 시간 정도 했어? | SLEEP_DURATION
             오늘 수면은 어떤가요? | SLEEPING

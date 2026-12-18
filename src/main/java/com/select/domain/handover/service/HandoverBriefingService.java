@@ -131,20 +131,11 @@ public class HandoverBriefingService {
         List<Focus> topics = HandoverQuestionFocus.topicsFrom(question)
                 .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
-        if (topics.stream().allMatch(Focus::isCareDetail)) {
-            var details = dailyCareRecordProvider.findDetails(babyId, recordDate, topics);
-            if (details.isEmpty() && !dailyCareRecordProvider.findToday(babyId, recordDate).hasRecords()) {
-                throw new NoDailyCareRecordException();
-            }
-            String detailAnswer = HandoverCareDetailAnswer.format(topics, details, recordDate);
-            requireQuestionAccess(userId, babyId);
-            return new HandoverQuestionResponse(recordDate, detailAnswer);
-        }
         boolean overview = topics.contains(Focus.OVERVIEW);
         List<Focus> metrics = topics.stream().filter(topic -> topic != Focus.OVERVIEW).toList();
-        HandoverQuestionRecords records = metrics.contains(Focus.FEEDING_DETAILS)
-                ? dailyCareRecordProvider.findTodayWithFeedings(babyId, recordDate)
-                : new HandoverQuestionRecords(dailyCareRecordProvider.findToday(babyId, recordDate), List.of());
+        HandoverQuestionRecords records = metrics.stream().anyMatch(Focus::isDetail)
+                ? dailyCareRecordProvider.findWithDetails(babyId, recordDate, metrics)
+                : HandoverQuestionRecords.summary(dailyCareRecordProvider.findToday(babyId, recordDate));
         DailyReportFacts facts = records.facts();
         boolean hasCards = HandoverBriefingSummary.hasCardRecords(facts);
         if (!facts.hasRecords() || (overview && !hasCards && !topics.contains(Focus.DIAPERS))) {
