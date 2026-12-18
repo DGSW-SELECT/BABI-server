@@ -1,6 +1,7 @@
 package com.select.domain.handover.service;
 
 import com.select.domain.baby.entity.BabyFeature;
+import com.select.domain.handover.dto.HandoverQuestionRecords;
 import com.select.domain.handover.dto.response.HandoverBriefingResponse;
 import com.select.domain.handover.dto.response.HandoverQuestionResponse;
 import com.select.domain.handover.entity.HandoverBriefing;
@@ -130,14 +131,26 @@ public class HandoverBriefingService {
         List<Focus> topics = HandoverQuestionFocus.topicsFrom(question)
                 .orElseThrow(() -> new BusinessException(ErrorCode.HANDOVER_QUESTION_UNSUPPORTED));
         LocalDate recordDate = LocalDate.now(SEOUL_ZONE);
+        if (topics.stream().allMatch(Focus::isCareDetail)) {
+            var details = dailyCareRecordProvider.findDetails(babyId, recordDate, topics);
+            if (details.isEmpty() && !dailyCareRecordProvider.findToday(babyId, recordDate).hasRecords()) {
+                throw new NoDailyCareRecordException();
+            }
+            String detailAnswer = HandoverCareDetailAnswer.format(topics, details, recordDate);
+            requireQuestionAccess(userId, babyId);
+            return new HandoverQuestionResponse(recordDate, detailAnswer);
+        }
         boolean overview = topics.contains(Focus.OVERVIEW);
         List<Focus> metrics = topics.stream().filter(topic -> topic != Focus.OVERVIEW).toList();
-        DailyReportFacts facts = dailyCareRecordProvider.findToday(babyId, recordDate);
+        HandoverQuestionRecords records = metrics.contains(Focus.FEEDING_DETAILS)
+                ? dailyCareRecordProvider.findTodayWithFeedings(babyId, recordDate)
+                : new HandoverQuestionRecords(dailyCareRecordProvider.findToday(babyId, recordDate), List.of());
+        DailyReportFacts facts = records.facts();
         boolean hasCards = HandoverBriefingSummary.hasCardRecords(facts);
         if (!facts.hasRecords() || (overview && !hasCards && !topics.contains(Focus.DIAPERS))) {
             throw new NoDailyCareRecordException();
         }
-        String answer = HandoverRecordAnswer.format(metrics, facts);
+        String answer = HandoverRecordAnswer.format(metrics, records);
         if (overview && hasCards) {
             String summary = answerOverview(facts);
             answer = answer.isEmpty() ? summary : summary + "\n" + answer;

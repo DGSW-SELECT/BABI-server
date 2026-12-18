@@ -1,8 +1,11 @@
 package com.select.domain.handover.service;
 
+import com.select.domain.handover.dto.HandoverQuestionRecords;
+import com.select.domain.handover.dto.HandoverQuestionRecords.Feeding;
 import com.select.domain.handover.service.HandoverQuestionFocus.Focus;
 import com.select.domain.report.dto.response.DailyReportFacts;
 
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -10,15 +13,19 @@ import java.util.Set;
 
 final class HandoverRecordAnswer {
 
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
+
     private HandoverRecordAnswer() {
     }
 
-    static String format(List<Focus> topics, DailyReportFacts facts) {
+    static String format(List<Focus> topics, HandoverQuestionRecords records) {
+        DailyReportFacts facts = records.facts();
         // 수면 시간과 진행 여부를 함께 물어도 같은 안내는 한 번만 보여 준다.
         Set<String> sentences = new LinkedHashSet<>();
         for (Focus topic : topics) {
             switch (topic) {
                 case FEEDING_COUNT -> sentences.add(count("수유", facts.feedingCount()));
+                case FEEDING_DETAILS -> sentences.add(feedingDetails(records.feedings()));
                 case FEEDING_MEASURED, FEEDING_TOTAL, FEEDING -> sentences.add(feeding(topic, facts));
                 case SLEEP_COUNT, SLEEP_ONGOING, SLEEP_DURATION, SLEEPING -> addSleep(sentences, topic, facts);
                 case TEMP_AVERAGE, TEMP_MAX, TEMP_MIN, TEMP_COUNT, TEMPERATURE -> sentences.add(temperature(topic, facts));
@@ -27,7 +34,28 @@ final class HandoverRecordAnswer {
                 case OVERVIEW -> throw new IllegalArgumentException("전체 요약은 브리핑 생성기에서 처리합니다.");
             }
         }
-        return String.join(" ", sentences);
+        return String.join(topics.contains(Focus.FEEDING_DETAILS) ? "\n" : " ", sentences);
+    }
+
+    private static String feedingDetails(List<Feeding> feedings) {
+        if (feedings.isEmpty()) {
+            return "오늘 수유 기록이 없습니다.";
+        }
+        StringBuilder answer = new StringBuilder("오늘 수유 기록 ").append(feedings.size()).append("건");
+        int index = 1;
+        for (Feeding feeding : feedings) {
+            String type = switch (feeding.type()) {
+                case "FORMULA" -> "분유";
+                case "BREAST_MILK" -> "모유";
+                case "BABY_FOOD" -> "이유식";
+                case "OTHER" -> "기타";
+                case null, default -> "종류 미기록";
+            };
+            String amount = feeding.amountMl() == null ? "수유량 미기록" : feeding.amountMl() + "mL";
+            answer.append('\n').append(index++).append(". ").append(TIME.format(feeding.time()))
+                    .append(" · ").append(type).append(" · ").append(amount);
+        }
+        return answer.toString();
     }
 
     private static String count(String subject, long count) {
